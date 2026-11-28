@@ -46,3 +46,20 @@ independence requirement.
 
 No eligible human reviewer identity was supplied. The packet therefore remains
 ready for review but unassigned.
+
+## Sprint 1 acceptance tracker
+
+| Check | Status |
+|---|---|
+| Nov 22 archive located | Complete |
+| Original Nov 22 sidecar located/replaced with portable verified sidecar | Complete |
+| Nov 22 SHA-256 verified | Complete |
+| D4 archive located | Complete |
+| D4 original/checksum evidence verified | Complete |
+| Exact experimental inputs and outputs indexed | Complete |
+| Durable repository/PR retention confirmed | Complete — draft PR branch published |
+| Reviewer retrieval confirmed | Pending reviewer |
+| Independent scientific reviewer assigned | Pending identity |
+
+Current result: **7/9 complete**. The remaining two checks are human assignment
+and retrieval confirmation, not missing archive bytes.

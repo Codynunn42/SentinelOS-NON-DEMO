@@ -29,7 +29,7 @@
 | Numerical tolerance |  |  |
 | Energy-deviation significance |  |  |
 | Repetition count |  |  |
-| D4 gap materiality/disposition |  |  |
+| D4 reporting-convention evidence and narrative-link disposition |  |  |
 
 ## Findings and next action
 

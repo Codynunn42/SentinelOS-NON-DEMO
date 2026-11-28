@@ -32,6 +32,9 @@ sha256sum -c SHA256SUMS
 
 The archive is evidence for local structural repeatability. The sampled energy
 deviation is explicitly reported-only and remains a scientific review question.
+The separate D4 archive verifies as a reporting-convention comparison:
+`0.00021194343357704232`, with D1 and D4 final states matching. It is not a
+replacement reference or evidence of improved dynamics.
 
 ## Review questions
 
@@ -48,8 +51,9 @@ Record exactly one disposition for each question:
    a justified boundary?
 6. Is 3 repetitions sufficient for this preparation claim, or must the
    protocol require more?
-7. Is the missing November 20 D4 set material to this decision, and if so what
-   exact recovery or gap disposition is required?
+7. Is the recovered November 20 D4 reporting-convention set material to this
+   decision, and how should its Nov 20 narrative/report link gap be
+   dispositioned?
 
 ## Required reviewer output
 
@@ -68,7 +72,8 @@ Sprint 1 may close only when:
 
 - the exact Nov 22 inputs and outputs are retrievable;
 - archive and internal manifests verify;
-- D4 is recovered and verified or an explicit D4 gap disposition is accepted;
+- D4 archive checks are verified and the missing Nov 20 narrative/report link is
+  recovered or explicitly dispositioned;
 - an eligible independent reviewer signs a criterion-level verdict;
 - any revise/decline disposition carries rationale and the next authorized
   action.
