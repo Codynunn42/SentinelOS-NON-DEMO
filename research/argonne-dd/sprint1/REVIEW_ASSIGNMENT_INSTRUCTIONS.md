@@ -1,6 +1,6 @@
 # Sprint 1 independent reviewer assignment instructions
 
-**Review state:** Packet ready; independent reviewer unassigned  
+**Review state:** PENDING — Awaiting MatchBest response; independent reviewer unassigned
 **Target review date:** 2026-12-11  
 **Assignment channel:** GitHub pull request
 
@@ -42,10 +42,18 @@ independence requirement.
 5. Keep Sprint 1 `Review required` until the reviewer signs a criterion-level
    disposition.
 
-## Current blocker
+## Current assignment disposition
 
-No eligible human reviewer identity was supplied. The packet therefore remains
-ready for review but unassigned.
+- Candidate reviewer: MatchBest / Om Pandey
+- Initial correspondence: reported sent manually
+- Technical qualifications: pending confirmation
+- Scope and deliverables: proposed
+- Commercial proposal: awaiting response
+- Financial commitment: none
+- Independent scientific acceptance: pending
+
+No additional email or external change is authorized by this record. The packet
+remains ready for review but the human reviewer is not formally assigned.
 
 ## Sprint 1 acceptance tracker
 
@@ -58,8 +66,9 @@ ready for review but unassigned.
 | D4 original/checksum evidence verified | Complete |
 | Exact experimental inputs and outputs indexed | Complete |
 | Durable repository/PR retention confirmed | Complete — draft PR branch published |
-| Reviewer retrieval confirmed | Pending reviewer |
-| Independent scientific reviewer assigned | Pending identity |
+| Reviewer retrieval confirmed | Pending — Awaiting MatchBest response |
+| Independent scientific reviewer assigned | Pending — qualifications and acceptance not confirmed |
 
 Current result: **7/9 complete**. The remaining two checks are human assignment
-and retrieval confirmation, not missing archive bytes.
+and retrieval confirmation. MatchBest correspondence does not by itself
+establish technical qualification, independence, or scientific acceptance.

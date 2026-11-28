@@ -5,9 +5,9 @@
 
 ## Reviewer identity
 
-- Reviewer:
-- Organization:
-- Eligibility and independence basis:
+- Reviewer: PENDING — Awaiting MatchBest response
+- Candidate organization/contact: MatchBest / Om Pandey
+- Eligibility and independence basis: Pending reviewer confirmation and self-certification
 - Date/timezone:
 - Conflicts or limitations:
 
