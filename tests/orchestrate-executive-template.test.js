@@ -357,7 +357,8 @@ test('reporting wrapper rejects repository-writing escalation and ledger steps',
 
 function dateWorkbook(file, { serial = '47882', date1904 = '0', format = 'builtin', text = false,
   header = 'Work Item ID', formula = false, formulaColumn = 0, cached = false,
-  empty = false, duplicate = false, duplicateHeader = '' } = {}) {
+  empty = false, duplicate = false, duplicateHeader = '', missingId = false,
+  emptyFormulaCache = false } = {}) {
   const build = spawnSync('python3', ['-c', `
 import json, sys, zipfile
 from xml.sax.saxutils import escape, quoteattr
@@ -372,6 +373,8 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
     z.writestr('xl/styles.xml', '<styleSheet xmlns="'+ns+'">'+custom+'<cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="'+numfmt+'"/></cellXfs></styleSheet>')
     headers = [data['header'], 'Status', 'Last Updated', 'Deadline / Review Date', 'Next Action']
     values = ['DEMO-001', 'HOLD', '2031-02-03', '2031-02-03', '47882']
+    if data['missingId']:
+        values[0] = ''
     if data['duplicateHeader']:
         headers.append(data['duplicateHeader'])
         values.append('conflicting value')
@@ -380,7 +383,9 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
         cells = []
         for c, value in enumerate(row):
             ref = chr(65+c)+str(r)
-            if r == 2 and c == data['formulaColumn'] and data['formula']:
+            if r == 2 and c == 4 and data['emptyFormulaCache']:
+                cells.append('<c r="'+ref+'" t="str"><f>IF(1, "", "x")</f><v/></c>')
+            elif r == 2 and c == data['formulaColumn'] and data['formula']:
                 cells.append('<c r="'+ref+'" t="str"><f>"'+escape(value)+'"</f>'+('<v>'+escape(value)+'</v>' if data['cached'] else '')+'</c>')
             elif r == 2 and c in (2, 3) and not data['text']:
                 cells.append('<c r="'+ref+'" s="1"><v>'+escape(data['serial'])+'</v></c>')
@@ -391,7 +396,7 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
 `, file], {
     encoding: 'utf8',
     input: JSON.stringify({ serial, date1904, format, text, header, formula, formulaColumn,
-      cached, empty, duplicate, duplicateHeader })
+      cached, empty, duplicate, duplicateHeader, missingId, emptyFormulaCache })
   });
   passed(build);
 }
@@ -493,6 +498,35 @@ test('padded XLSX headers do not bypass duplicate-ID rejection', (context) => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Duplicate controlling ID in Portfolio/);
   assert.ok(!fs.existsSync(f.output));
+});
+
+test('rejects populated XLSX and JSON rows lacking the controlling ID', (context) => {
+  const f = fixture(context);
+  const xlsx = path.join(f.dir, 'missing-id.xlsx');
+  dateWorkbook(xlsx, { missingId: true });
+  f.config.register = xlsx;
+  let result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Missing controlling ID in Portfolio: Work Item ID/);
+  assert.ok(!fs.existsSync(f.output));
+  const file = path.join(f.dir, 'synthetic-register.json');
+  const register = JSON.parse(fs.readFileSync(file, 'utf8'));
+  register.sheets.Actions[0]['Action ID'] = ' ';
+  fs.writeFileSync(file, JSON.stringify(register));
+  f.config.register = file;
+  result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Missing controlling ID in Actions: Action ID/);
+  assert.ok(!fs.existsSync(f.output));
+});
+
+test('accepts a present empty string formula cache in an optional field', (context) => {
+  const f = fixture(context);
+  const xlsx = path.join(f.dir, 'empty-cache.xlsx');
+  dateWorkbook(xlsx, { emptyFormulaCache: true });
+  f.config.register = xlsx;
+  passed(f.run());
+  assert.match(f.read(), /DEMO-001: Register-recorded: HOLD/);
 });
 
 test('standalone XLSX reader hashes the same bytes via file and stdin', (context) => {

@@ -58,6 +58,7 @@ Formula cells require cached values: the reader cannot evaluate formulas, so a
 missing cache fails generation before reports are written. Recalculate and save
 the workbook in a spreadsheet application first. Cached values are read as saved;
 their presence does not establish that the workbook was recently recalculated.
+An explicitly cached empty string remains empty; a missing formula cache fails.
 
 ID comparisons trim surrounding whitespace consistently for duplicate detection,
 dispositions, controls, and predicates. A missing register status remains
@@ -85,6 +86,8 @@ as a schema example, not as an operational record. Configuration version is `1`.
   Evidence, Risks, and VR Workforce. Rows are reproduced, not modified.
   Duplicate nonempty IDs in any of these sheets are rejected before either
   report is written, even if the duplicate rows agree or one is closed. IDs
+  are required for every populated record in those sheets in both JSON and XLSX;
+  missing controlling IDs fail the build rather than dropping the row. IDs
   are compared after trimming surrounding whitespace. An absent sheet is
   labeled UNVERIFIED in source quality and its report section; it is not an
   empty sheet. A present empty sheet reports no matching register records.

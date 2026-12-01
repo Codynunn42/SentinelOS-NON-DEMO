@@ -70,8 +70,12 @@ def cell_text(cell, shared_strings, date_styles, date1904):
         return "".join(node.text or "" for node in cell.iter(f"{{{MAIN_NS}}}t"))
 
     value = cell.find(f"{{{MAIN_NS}}}v")
-    if value is None or value.text is None:
+    if value is None:
         if cell.find(f"{{{MAIN_NS}}}f") is not None:
+            raise ValueError(f"Formula in {cell.get('r', 'unknown')} has no cached value; recalculate and save the workbook")
+        return ""
+    if value.text is None:
+        if cell.find(f"{{{MAIN_NS}}}f") is not None and cell_type != "str":
             raise ValueError(f"Formula in {cell.get('r', 'unknown')} has no cached value; recalculate and save the workbook")
         return ""
     if cell_type == "s":
@@ -134,12 +138,14 @@ def records_for_sheet(rows):
         index for index, value in enumerate(rows) if value is header_row
     )
     for row in rows[header_position + 1 :]:
+        if any(value.strip() and not headers.get(index) for index, value in row.items()):
+            raise ValueError("Populated worksheet row contains a value without a header")
         record = {
             headers[index]: value
             for index, value in row.items()
             if index in headers and headers[index]
         }
-        if record and any(key.endswith("ID") for key in record):
+        if record and any(value.strip() for value in record.values()):
             records.append(record)
     return records
 

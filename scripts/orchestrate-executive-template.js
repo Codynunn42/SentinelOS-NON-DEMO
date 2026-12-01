@@ -91,8 +91,9 @@ if (repositoryRoots.some((repository) => within(repository, outputDir))) {
 }
 let outputAncestor = outputDir;
 while (!fs.existsSync(outputAncestor)) outputAncestor = path.dirname(outputAncestor);
-const containingRepository = spawnSync('git', ['-C', outputAncestor, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
-if (containingRepository.status === 0 && within(canonicalPath(containingRepository.stdout.trim()), outputDir)) {
+const containingRepository = spawnSync('git', ['-C', outputAncestor, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' });
+if (containingRepository.error) fail(`Cannot establish Git boundary for report output: ${containingRepository.error.message}`);
+if (containingRepository.status === 0) {
   fail('Report output must not be inside another repository');
 }
 
@@ -213,7 +214,7 @@ if (registerOption !== undefined) {
     const seen = new Set();
     for (const row of register.sheets[sheet] || []) {
       const id = normalizedId(row[field]);
-      if (!id) continue;
+      if (!id) fail(`Missing controlling ID in ${sheet}: ${field}; reports were not written`);
       if (seen.has(id)) fail(`Duplicate controlling ID in ${sheet}: ${field} "${id}"; reports were not written`);
       seen.add(id);
     }
@@ -230,7 +231,7 @@ const missingSheets = new Set(
 );
 const missingSheetMessage = (sheet) => `UNVERIFIED - ${sheet} sheet is absent; its records and checks cannot be established from this input.`;
 const records = (sheet) => register?.sheets[sheet] || [];
-const active = (record) => !/^(verified complete|complete|closed|superseded|cancelled|canceled|resolved|mitigated)$/i
+const active = (record) => !/^(verified complete|complete|completed|done|closed|superseded|cancelled|canceled|resolved|mitigated)$/i
   .test(String(record.Status || '').trim());
 
 function rowAge(row, dateField = 'Last Updated') {
