@@ -925,6 +925,335 @@ describe('Executive Desk API Routes', () => {
                     ),
                 );
             });
+
+            it('should execute and verify one bounded hosted diagnosis', async () => {
+                const envNames = [
+                    'SENTINEL_AI_BASE_URL',
+                    'SENTINEL_AI_HEALTH_PATH',
+                    'SENTINEL_AI_SCAN_PATH',
+                    'SENTINEL_AI_SCAN_MODE',
+                    'SENTINEL_AI_ALLOWED_HOSTS',
+                    'SENTINEL_AI_API_KEY',
+                ];
+                const previous = Object.fromEntries(
+                    envNames.map((name) => [name, process.env[name]]),
+                );
+                const originalFetch = globalThis.fetch;
+                const requests: Array<{ url: string; method: string; body?: string }> = [];
+
+                process.env.SENTINEL_AI_BASE_URL =
+                    'https://sentinel.example.test';
+                process.env.SENTINEL_AI_HEALTH_PATH = '/health';
+                process.env.SENTINEL_AI_SCAN_PATH = '/v1/command';
+                process.env.SENTINEL_AI_SCAN_MODE = 'governed_command';
+                process.env.SENTINEL_AI_ALLOWED_HOSTS = 'sentinel.example.test';
+                process.env.SENTINEL_AI_API_KEY = 'connector-test-key';
+
+                globalThis.fetch = (async (
+                    input: RequestInfo | URL,
+                    init?: RequestInit,
+                ): Promise<Response> => {
+                    const url = String(input);
+                    const method = String(init?.method || 'GET');
+                    requests.push({
+                        url,
+                        method,
+                        body: typeof init?.body === 'string' ? init.body : undefined,
+                    });
+
+                    if (method === 'GET' && url.endsWith('/health')) {
+                        return new Response(
+                            JSON.stringify({ status: 'ok', service: 'sentinel-api' }),
+                            { status: 200, headers: { 'content-type': 'application/json' } },
+                        );
+                    }
+
+                    if (method === 'POST' && url.endsWith('/v1/command')) {
+                        return new Response(
+                            JSON.stringify({
+                                status: 'executed',
+                                command: 'repo.control.workflow.diagnose',
+                                result: {
+                                    executionMode: 'read_only_diagnosis',
+                                    bypassPrevented: true,
+                                    diagnosis: {
+                                        state: 'diagnosed',
+                                        evidence: { logsAvailable: true },
+                                    },
+                                },
+                                receipt: {
+                                    receiptId: 'rcpt_hosted_connector_001',
+                                    auditId: 'audit_hosted_connector_001',
+                                    command: 'repo.control.workflow.diagnose',
+                                    tenantId: 'nunncloud',
+                                    status: 'executed',
+                                    verified: true,
+                                },
+                            }),
+                            { status: 200, headers: { 'content-type': 'application/json' } },
+                        );
+                    }
+
+                    if (
+                        method === 'GET'
+                        && url.includes('/v1/receipts/rcpt_hosted_connector_001')
+                    ) {
+                        return new Response(
+                            JSON.stringify({
+                                status: 'ok',
+                                tenant: 'nunncloud',
+                                receiptId: 'rcpt_hosted_connector_001',
+                                receipt: {
+                                    receiptId: 'rcpt_hosted_connector_001',
+                                    auditId: 'audit_hosted_connector_001',
+                                    command: 'repo.control.workflow.diagnose',
+                                    tenantId: 'nunncloud',
+                                    status: 'executed',
+                                    verified: true,
+                                },
+                            }),
+                            { status: 200, headers: { 'content-type': 'application/json' } },
+                        );
+                    }
+
+                    return new Response(
+                        JSON.stringify({ status: 'error', error: 'unexpected test request' }),
+                        { status: 500, headers: { 'content-type': 'application/json' } },
+                    );
+                }) as typeof fetch;
+
+                try {
+                    const res = await request(app)
+                        .post('/api/executive/sentinel-ai/scan')
+                        .set('X-Principal-Id', principal)
+                        .send({
+                            focus: 'hosted connector evidence',
+                            runId: '45000654154',
+                            tenant: 'ownerfi',
+                            command: 'repo.control.workflow.retry',
+                            repository: 'attacker/repository',
+                        });
+
+                    assert.strictEqual(res.status, 200);
+                    assert.strictEqual(
+                        res.body.data.governedExecution.mode,
+                        'hosted_governed_diagnosis',
+                    );
+                    assert.strictEqual(
+                        res.body.data.governedExecution.remoteReceiptId,
+                        'rcpt_hosted_connector_001',
+                    );
+                    assert.strictEqual(
+                        typeof res.body.data.governedExecution.localReceiptId,
+                        'string',
+                    );
+
+                    const commandRequest = requests.find(
+                        (item) => item.method === 'POST' && item.url.endsWith('/v1/command'),
+                    );
+                    assert(commandRequest?.body);
+                    const commandBody = JSON.parse(commandRequest.body);
+                    assert.strictEqual(commandBody.tenant, 'nunncloud');
+                    assert.strictEqual(commandBody.command, 'repo.control.workflow.diagnose');
+                    assert.strictEqual(
+                        commandBody.payload.repository,
+                        'Codynunn42/SentinelOS-NON-DEMO',
+                    );
+                    assert.strictEqual(commandBody.payload.runId, '45000654154');
+
+                    const localReceipt = await request(app)
+                        .get(
+                            `/api/executive/receipts/${res.body.data.governedExecution.localReceiptId}`,
+                        )
+                        .set('X-Principal-Id', principal);
+                    assert.strictEqual(localReceipt.status, 200);
+                    assert.strictEqual(
+                        localReceipt.body.data.payload.remoteReceiptId,
+                        'rcpt_hosted_connector_001',
+                    );
+                } finally {
+                    globalThis.fetch = originalFetch;
+                    for (const name of envNames) {
+                        restoreEnv(name, previous[name]);
+                    }
+                }
+            });
+
+            it('should reject an unapproved governed connector host', async () => {
+                const previous = {
+                    baseUrl: process.env.SENTINEL_AI_BASE_URL,
+                    scanPath: process.env.SENTINEL_AI_SCAN_PATH,
+                    scanMode: process.env.SENTINEL_AI_SCAN_MODE,
+                    allowedHosts: process.env.SENTINEL_AI_ALLOWED_HOSTS,
+                    apiKey: process.env.SENTINEL_AI_API_KEY,
+                };
+                const originalFetch = globalThis.fetch;
+                let outboundRequests = 0;
+
+                process.env.SENTINEL_AI_BASE_URL = 'https://unapproved.example.test';
+                process.env.SENTINEL_AI_SCAN_PATH = '/v1/command';
+                process.env.SENTINEL_AI_SCAN_MODE = 'governed_command';
+                process.env.SENTINEL_AI_ALLOWED_HOSTS = 'sentinel.example.test';
+                process.env.SENTINEL_AI_API_KEY = 'connector-test-key';
+                globalThis.fetch = (async (
+                    _input: RequestInfo | URL,
+                    _init?: RequestInit,
+                ): Promise<Response> => {
+                    outboundRequests += 1;
+                    return new Response(
+                        JSON.stringify({ status: 'ok' }),
+                        { status: 200, headers: { 'content-type': 'application/json' } },
+                    );
+                }) as typeof fetch;
+
+                try {
+                    const res = await request(app)
+                        .post('/api/executive/sentinel-ai/scan')
+                        .set('X-Principal-Id', principal)
+                        .send({ runId: '45000654154' });
+
+                    assert.strictEqual(res.status, 503);
+                    assert.strictEqual(res.body.code, 'SENTINEL_AI_HOST_NOT_ALLOWED');
+                    assert.strictEqual(outboundRequests, 0);
+                } finally {
+                    globalThis.fetch = originalFetch;
+                    restoreEnv('SENTINEL_AI_BASE_URL', previous.baseUrl);
+                    restoreEnv('SENTINEL_AI_SCAN_PATH', previous.scanPath);
+                    restoreEnv('SENTINEL_AI_SCAN_MODE', previous.scanMode);
+                    restoreEnv('SENTINEL_AI_ALLOWED_HOSTS', previous.allowedHosts);
+                    restoreEnv('SENTINEL_AI_API_KEY', previous.apiKey);
+                }
+            });
+
+            it('should require a safe runId before governed execution', async () => {
+                const previous = {
+                    baseUrl: process.env.SENTINEL_AI_BASE_URL,
+                    scanPath: process.env.SENTINEL_AI_SCAN_PATH,
+                    scanMode: process.env.SENTINEL_AI_SCAN_MODE,
+                    allowedHosts: process.env.SENTINEL_AI_ALLOWED_HOSTS,
+                    apiKey: process.env.SENTINEL_AI_API_KEY,
+                };
+                const originalFetch = globalThis.fetch;
+                let commandRequests = 0;
+
+                process.env.SENTINEL_AI_BASE_URL = 'https://sentinel.example.test';
+                process.env.SENTINEL_AI_SCAN_PATH = '/v1/command';
+                process.env.SENTINEL_AI_SCAN_MODE = 'governed_command';
+                process.env.SENTINEL_AI_ALLOWED_HOSTS = 'sentinel.example.test';
+                process.env.SENTINEL_AI_API_KEY = 'connector-test-key';
+                globalThis.fetch = (async (
+                    _input: RequestInfo | URL,
+                    init?: RequestInit,
+                ): Promise<Response> => {
+                    if (String(init?.method || 'GET') === 'POST') {
+                        commandRequests += 1;
+                    }
+                    return new Response(
+                        JSON.stringify({ status: 'ok' }),
+                        { status: 200, headers: { 'content-type': 'application/json' } },
+                    );
+                }) as typeof fetch;
+
+                try {
+                    const res = await request(app)
+                        .post('/api/executive/sentinel-ai/scan')
+                        .set('X-Principal-Id', principal)
+                        .send({ runId: '../unsafe run' });
+
+                    assert.strictEqual(res.status, 400);
+                    assert.strictEqual(res.body.code, 'INVALID_SENTINEL_RUN_ID');
+                    assert.strictEqual(commandRequests, 0);
+                } finally {
+                    globalThis.fetch = originalFetch;
+                    restoreEnv('SENTINEL_AI_BASE_URL', previous.baseUrl);
+                    restoreEnv('SENTINEL_AI_SCAN_PATH', previous.scanPath);
+                    restoreEnv('SENTINEL_AI_SCAN_MODE', previous.scanMode);
+                    restoreEnv('SENTINEL_AI_ALLOWED_HOSTS', previous.allowedHosts);
+                    restoreEnv('SENTINEL_AI_API_KEY', previous.apiKey);
+                }
+            });
+
+            it('should reject a mismatched hosted receipt', async () => {
+                const envNames = [
+                    'SENTINEL_AI_BASE_URL',
+                    'SENTINEL_AI_SCAN_PATH',
+                    'SENTINEL_AI_SCAN_MODE',
+                    'SENTINEL_AI_ALLOWED_HOSTS',
+                    'SENTINEL_AI_API_KEY',
+                ];
+                const previous = Object.fromEntries(
+                    envNames.map((name) => [name, process.env[name]]),
+                );
+                const originalFetch = globalThis.fetch;
+
+                process.env.SENTINEL_AI_BASE_URL = 'https://sentinel.example.test';
+                process.env.SENTINEL_AI_SCAN_PATH = '/v1/command';
+                process.env.SENTINEL_AI_SCAN_MODE = 'governed_command';
+                process.env.SENTINEL_AI_ALLOWED_HOSTS = 'sentinel.example.test';
+                process.env.SENTINEL_AI_API_KEY = 'connector-test-key';
+                globalThis.fetch = (async (
+                    input: RequestInfo | URL,
+                    init?: RequestInit,
+                ): Promise<Response> => {
+                    const url = String(input);
+                    if (String(init?.method || 'GET') === 'POST') {
+                        return new Response(
+                            JSON.stringify({
+                                status: 'executed',
+                                command: 'repo.control.workflow.diagnose',
+                                result: {
+                                    executionMode: 'read_only_diagnosis',
+                                    bypassPrevented: true,
+                                    diagnosis: { state: 'diagnosed' },
+                                },
+                                receipt: {
+                                    receiptId: 'rcpt_remote',
+                                },
+                            }),
+                            { status: 200, headers: { 'content-type': 'application/json' } },
+                        );
+                    }
+
+                    if (url.includes('/v1/receipts/')) {
+                        return new Response(
+                            JSON.stringify({
+                                status: 'ok',
+                                receiptId: 'rcpt_remote',
+                                receipt: {
+                                    receiptId: 'rcpt_other',
+                                    command: 'repo.control.workflow.diagnose',
+                                    tenantId: 'nunncloud',
+                                    verified: true,
+                                },
+                            }),
+                            { status: 200, headers: { 'content-type': 'application/json' } },
+                        );
+                    }
+
+                    return new Response(
+                        JSON.stringify({ status: 'ok' }),
+                        { status: 200, headers: { 'content-type': 'application/json' } },
+                    );
+                }) as typeof fetch;
+
+                try {
+                    const res = await request(app)
+                        .post('/api/executive/sentinel-ai/scan')
+                        .set('X-Principal-Id', principal)
+                        .send({ runId: '45000654154' });
+
+                    assert.strictEqual(res.status, 502);
+                    assert.strictEqual(
+                        res.body.code,
+                        'SENTINEL_AI_RECEIPT_MISMATCH',
+                    );
+                } finally {
+                    globalThis.fetch = originalFetch;
+                    for (const name of envNames) {
+                        restoreEnv(name, previous[name]);
+                    }
+                }
+            });
         });
         it('should record MOB template run', async () => {
             const res = await request(app)

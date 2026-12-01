@@ -134,14 +134,26 @@ Production proxy auth
 Sentinel AI remote connector
 
 - Set `SENTINEL_AI_BASE_URL` to the hosted Sentinel AI endpoint.
-- Optionally set `SENTINEL_AI_HEALTH_PATH` and `SENTINEL_AI_SCAN_PATH` if the remote paths differ from `/health` and `/scan`.
+- Set `SENTINEL_AI_HEALTH_PATH=/health`.
+- `SENTINEL_AI_SCAN_PATH=/v1/command` is required only when governed command mode is enabled.
 - Set `SENTINEL_AI_BEARER_TOKEN` when the hosted service expects Authorization bearer auth.
 - Set `SENTINEL_AI_API_KEY` when the hosted service expects API-key auth.
 - Set `SENTINEL_AI_API_KEY_HEADER` to override the API-key header name (defaults to `x-api-key`).
 - Set `SENTINEL_AI_TIMEOUT_MS` to tune the probe timeout for slower gateways.
+- Set `SENTINEL_AI_SCAN_MODE=local_synthesis` by default. This probes remote health and keeps course setting local.
+- To prepare governed command mode, set `SENTINEL_AI_SCAN_MODE=governed_command`,
+  configure `SENTINEL_AI_ALLOWED_HOSTS`, and use a dedicated API key with only
+  `repo:workflow:diagnose` and `receipt:read`.
+- Governed mode fixes the tenant, repository, and command in code. The scan
+  request must provide only a safe `runId`; caller-supplied tenant, command,
+  repository, and credential fields are ignored.
+- Governed mode rejects redirects, non-HTTPS origins, origin ports, unapproved
+  hosts, non-`x-api-key` auth headers, malformed command responses, and
+  mismatched or unavailable remote receipts.
 - Set `SENTINEL_AI_REASONING_LENS=quantitative_accuracy` to keep Sentinel AI optimized for accuracy, traceable reasoning, and defensible evidence over raw speed claims.
 - Use `GET /api/executive/sentinel-ai/status` to confirm reachability before scan-driven course setting.
-- Use `POST /api/executive/sentinel-ai/scan` to synthesize the current hardening, cost-reduction, and green-energy course from local and remote signals.
+- Use `POST /api/executive/sentinel-ai/scan` for local synthesis, or for the
+  explicit governed mode after deployment and key activation.
 
 Executive Status Note
 

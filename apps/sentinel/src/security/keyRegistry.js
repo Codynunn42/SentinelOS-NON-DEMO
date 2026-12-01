@@ -35,6 +35,11 @@ const PLATFORM_SCOPES = [
   'policy:evaluate'
 ];
 
+const EXECUTIVE_DESK_CONNECTOR_SCOPES = [
+  'repo:workflow:diagnose',
+  'receipt:read'
+];
+
 function parseKeyRegistry() {
   if (!hasText(process.env.SENTINEL_API_KEYS)) {
     return [];
@@ -68,26 +73,50 @@ function buildLegacyKeyRecord() {
   };
 }
 
+function buildExecutiveDeskConnectorKeyRecord() {
+  const secret = process.env.SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY;
+  if (!hasText(secret)) {
+    return null;
+  }
+
+  const expiresAt = process.env.SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT || null;
+
+  return {
+    keyId: 'key_execdesk_connector_001',
+    secret,
+    tenant: 'nunncloud',
+    actor: 'executive-desk.connector@nunncloud.local',
+    role: 'service_connector',
+    scopes: EXECUTIVE_DESK_CONNECTOR_SCOPES.slice(),
+    status: hasText(expiresAt) ? 'active' : 'inactive',
+    createdAt: null,
+    expiresAt
+  };
+}
+
 function getKeyRecords() {
   const configured = parseKeyRegistry();
   const records = Array.isArray(configured) ? configured.slice() : [];
   const legacy = buildLegacyKeyRecord();
+  const executiveDeskConnector = buildExecutiveDeskConnectorKeyRecord();
 
-  if (!legacy) {
-    return records;
-  }
-
-  const hasMatchingRecord = records.some((record) => {
-    if (!record || typeof record !== 'object') {
-      return false;
+  for (const candidate of [legacy, executiveDeskConnector]) {
+    if (!candidate) {
+      continue;
     }
 
-    return (record.secret && record.secret === legacy.secret)
-      || (record.keyId && record.keyId === legacy.keyId);
-  });
+    const hasMatchingRecord = records.some((record) => {
+      if (!record || typeof record !== 'object') {
+        return false;
+      }
 
-  if (!hasMatchingRecord) {
-    records.push(legacy);
+      return (record.secret && record.secret === candidate.secret)
+        || (record.keyId && record.keyId === candidate.keyId);
+    });
+
+    if (!hasMatchingRecord) {
+      records.push(candidate);
+    }
   }
 
   return records;
@@ -201,6 +230,7 @@ function principalHasScope(principal, scope) {
 
 module.exports = {
   DEFAULT_OWNERFI_SCOPES,
+  EXECUTIVE_DESK_CONNECTOR_SCOPES,
   PLATFORM_SCOPES,
   getKeyRecords,
   principalHasScope,

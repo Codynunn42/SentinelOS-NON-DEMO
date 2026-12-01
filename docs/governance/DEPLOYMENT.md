@@ -60,6 +60,29 @@ Preferred production configuration is `SENTINEL_API_KEYS`, a JSON array of key r
 
 `SENTINEL_API_KEY` remains as a compatibility bridge, but the server still resolves it into a full principal before protected routes or commands can run.
 
+### Executive Desk connector identity
+
+The hosted Executive Desk connector uses a dedicated service identity rather
+than inheriting `platform:admin`. Configure both values at the Sentinel runtime:
+
+```txt
+SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY=<secret-reference-value>
+SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT=<ISO-8601-UTC-expiry>
+```
+
+The identity is intentionally fixed to:
+
+- key ID `key_execdesk_connector_001`;
+- tenant `nunncloud`;
+- actor `executive-desk.connector@nunncloud.local`;
+- role `service_connector`;
+- scopes `repo:workflow:diagnose,receipt:read`.
+
+It is inactive until a nonempty expiry is configured, and it cannot execute
+`repo.control.workflow.retry`, policy administration, deployment, or other
+`platform:admin` commands. The secret value must be supplied through the
+deployment platform's secret store and never committed to the repository.
+
 Every protected request must resolve:
 
 ```txt

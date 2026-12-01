@@ -2156,6 +2156,8 @@ const server = http.createServer(async (req, res) => {
 
       return sendJson(res, result.statusCode || 200, {
         status: 'executed',
+        command: result.command,
+        result: result.result,
         ...(result.data || {})
       });
     });
