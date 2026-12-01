@@ -43,8 +43,10 @@ const generated = run('scripts/orchestrate-executive-template.js', args.filter((
 const match = generated.match(/^Generated report directory: (.+)$/m);
 if (!match) fail('Generator did not identify its report directory');
 const reportDir = match[1];
+const prefix = `EXECUTIVE_REPORT_${date}_`;
+const reportName = path.basename(reportDir);
 if (path.dirname(reportDir) !== fs.realpathSync(outputDir) ||
-    !new RegExp(`^EXECUTIVE_REPORT_${date}_[0-9a-f-]{36}$`).test(path.basename(reportDir))) {
+    !reportName.startsWith(prefix) || !/^[0-9a-f-]{36}$/.test(reportName.slice(prefix.length))) {
   fail('Generator returned an invalid report directory');
 }
 run('scripts/enforce-executive-packet-gate.js', [

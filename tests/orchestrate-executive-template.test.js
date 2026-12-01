@@ -534,14 +534,20 @@ test('rejects populated XLSX and JSON rows lacking the controlling ID', (context
   assert.match(result.stderr, /Missing controlling ID in Portfolio: Work Item ID/);
   assert.ok(!fs.existsSync(f.output));
   const file = path.join(f.dir, 'synthetic-register.json');
-  const register = JSON.parse(fs.readFileSync(file, 'utf8'));
-  register.sheets.Actions[0]['Action ID'] = ' ';
-  fs.writeFileSync(file, JSON.stringify(register));
   f.config.register = file;
-  result = f.run();
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Missing controlling ID in Actions: Action ID/);
-  assert.ok(!fs.existsSync(f.output));
+  const original = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const [sheet, id] of Object.entries({
+    Portfolio: 'Work Item ID', Actions: 'Action ID', Decisions: 'Decision ID',
+    Evidence: 'Evidence ID', Risks: 'Risk ID', 'VR Workforce': 'Assignment ID'
+  })) {
+    const register = structuredClone(original);
+    register.sheets[sheet][0][id] = ' ';
+    fs.writeFileSync(file, JSON.stringify(register));
+    result = f.run();
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr.includes(`Missing controlling ID in ${sheet}: ${id}`), result.stderr);
+    assert.ok(!fs.existsSync(f.output));
+  }
 });
 
 test('accepts a present empty string formula cache in an optional field', (context) => {
