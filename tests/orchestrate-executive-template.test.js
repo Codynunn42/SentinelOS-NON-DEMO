@@ -18,18 +18,26 @@ function fixture(context) {
   const config = JSON.parse(fs.readFileSync(path.join(dir, 'synthetic-config.json'), 'utf8'));
   const configPath = path.join(dir, 'config.json');
   const output = path.join(dir, 'output');
+  let latestReport;
   const save = () => fs.writeFileSync(configPath, JSON.stringify(config));
   save();
   const run = (extra = [], script = generator) => {
     save();
     const defaults = [`--config=${configPath}`, `--date=${date}`, `--output-dir=${output}`]
       .filter((arg) => !extra.some((override) => override.split('=')[0] === arg.split('=')[0]));
-    return spawnSync(process.execPath, [
+    const result = spawnSync(process.execPath, [
       path.join(root, script), ...defaults, ...extra
     ], { encoding: 'utf8', cwd: dir });
+    const match = result.stdout?.match(/^Generated report directory: (.+)$/m);
+    if (match) latestReport = match[1];
+    return result;
   };
-  const read = (name = 'TEMPLATE') => fs.readFileSync(path.join(output, `EXECUTIVE_${name}_${date}.md`), 'utf8');
-  return { dir, config, configPath, output, save, run, read };
+  const reportDir = () => latestReport || fs.readdirSync(output)
+    .filter((name) => name.startsWith(`EXECUTIVE_REPORT_${date}_`))
+    .map((name) => path.join(output, name))
+    .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
+  const read = (name = 'TEMPLATE') => fs.readFileSync(path.join(reportDir(), `EXECUTIVE_${name}_${date}.md`), 'utf8');
+  return { dir, config, configPath, output, save, run, read, reportDir };
 }
 
 function passed(result) {
@@ -139,7 +147,7 @@ test('generates both external reports using only synthetic inputs and passes the
   }
   assert.doesNotMatch(full + packet, /\{\{[^}]+\}\}/);
   assert.ok(!full.includes(f.dir), 'local source/register paths must not be emitted as provenance');
-  assert.equal(fs.statSync(path.join(f.output, `EXECUTIVE_TEMPLATE_${date}.md`)).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(f.reportDir(), `EXECUTIVE_TEMPLATE_${date}.md`)).mode & 0o777, 0o600);
 });
 
 test('requires explicit configuration and output without discovering private defaults', (context) => {
@@ -258,7 +266,7 @@ test('follow-up cross-check renders recorded owner and status without claiming a
   const f = fixture(context);
   f.config.followups[0].register.pattern = 'acceptance criteria';
   passed(f.run());
-  assert.match(f.read(), /TASK-001: In Progress, owner Fixture coordinator/);
+  assert.ok(f.read().includes(String.raw`TASK\-001: In Progress, owner Fixture coordinator`));
   assert.match(f.read(), /No access changes were tested/);
 });
 
@@ -322,23 +330,37 @@ test('external output cannot target a different repository through nonexistent s
   assert.match(f.run([`--output-dir=${path.join(other, 'not-created/reports')}`]).stderr, /inside another repository/);
 });
 
-test('report file symlinks are refused without modifying their targets', (context) => {
+test('external output rejects bare Git repositories and repository metadata', (context) => {
+  const f = fixture(context);
+  const bare = path.join(f.dir, 'bare.git');
+  const normal = path.join(f.dir, 'normal');
+  passed(spawnSync('git', ['init', '--quiet', '--bare', bare], { encoding: 'utf8' }));
+  passed(spawnSync('git', ['init', '--quiet', normal], { encoding: 'utf8' }));
+  for (const dir of [path.join(bare, 'private'), path.join(normal, '.git', 'private')]) {
+    const result = f.run([`--output-dir=${dir}`]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /inside another repository/);
+    assert.ok(!fs.existsSync(dir));
+  }
+});
+
+test('pre-existing report file symlinks are not followed or modified', (context) => {
   const f = fixture(context);
   fs.mkdirSync(f.output);
   const target = path.join(f.dir, 'do-not-change.txt');
   fs.writeFileSync(target, 'unchanged');
   fs.symlinkSync(target, path.join(f.output, `EXECUTIVE_TEMPLATE_${date}.md`));
-  assert.match(f.run().stderr, /Refusing non-regular report destination/);
+  passed(f.run());
   assert.equal(fs.readFileSync(target, 'utf8'), 'unchanged');
   assert.ok(!fs.existsSync(path.join(f.output, `EXECUTIVE_PACKET_${date}.md`)));
 });
 
-test('dangling report symlinks are refused without creating their targets', (context) => {
+test('dangling report symlinks are not followed or created', (context) => {
   const f = fixture(context);
   fs.mkdirSync(f.output);
   const target = path.join(f.dir, 'not-created.txt');
   fs.symlinkSync(target, path.join(f.output, `EXECUTIVE_TEMPLATE_${date}.md`));
-  assert.match(f.run().stderr, /Refusing non-regular report destination/);
+  passed(f.run());
   assert.ok(!fs.existsSync(target));
 });
 
@@ -358,7 +380,7 @@ test('reporting wrapper rejects repository-writing escalation and ledger steps',
 function dateWorkbook(file, { serial = '47882', date1904 = '0', format = 'builtin', text = false,
   header = 'Work Item ID', formula = false, formulaColumn = 0, cached = false,
   empty = false, duplicate = false, duplicateHeader = '', missingId = false,
-  emptyFormulaCache = false } = {}) {
+  emptyFormulaCache = false, longCell = 0 } = {}) {
   const build = spawnSync('python3', ['-c', `
 import json, sys, zipfile
 from xml.sax.saxutils import escape, quoteattr
@@ -375,6 +397,8 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
     values = ['DEMO-001', 'HOLD', '2031-02-03', '2031-02-03', '47882']
     if data['missingId']:
         values[0] = ''
+    if data['longCell']:
+        values[4] = 'x' * data['longCell'] + ' END-LONG-CELL'
     if data['duplicateHeader']:
         headers.append(data['duplicateHeader'])
         values.append('conflicting value')
@@ -396,7 +420,7 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
 `, file], {
     encoding: 'utf8',
     input: JSON.stringify({ serial, date1904, format, text, header, formula, formulaColumn,
-      cached, empty, duplicate, duplicateHeader, missingId, emptyFormulaCache })
+      cached, empty, duplicate, duplicateHeader, missingId, emptyFormulaCache, longCell })
   });
   passed(build);
 }
@@ -527,6 +551,40 @@ test('accepts a present empty string formula cache in an optional field', (conte
   f.config.register = xlsx;
   passed(f.run());
   assert.match(f.read(), /DEMO-001: Register-recorded: HOLD/);
+});
+
+test('preserves an XLSX parsed result exceeding the former 8 MiB limit', (context) => {
+  const f = fixture(context);
+  const xlsx = path.join(f.dir, 'large.xlsx');
+  dateWorkbook(xlsx, { longCell: 9 * 1024 * 1024 });
+  f.config.register = xlsx;
+  passed(f.run());
+  assert.ok(f.read().includes(' END-LONG-CELL'));
+});
+
+test('XLSX intermediate stays outside the worktree even when TMPDIR points inside it', (context) => {
+  const f = fixture(context);
+  const xlsx = path.join(f.dir, 'temp-boundary.xlsx');
+  dateWorkbook(xlsx);
+  f.config.register = xlsx;
+  f.save();
+  const preload = path.join(f.dir, 'temp-boundary.cjs');
+  fs.writeFileSync(preload, `
+const fs = require('node:fs');
+const original = fs.mkdtempSync;
+fs.mkdtempSync = function(prefix, ...args) {
+  if (prefix.includes('.executive-register-') && !prefix.startsWith(${JSON.stringify(f.dir + path.sep)})) {
+    throw new Error('Register temporary directory was outside the validated output ancestor');
+  }
+  return original.call(this, prefix, ...args);
+};
+`);
+  const result = spawnSync(process.execPath, [
+    path.join(root, generator), `--config=${f.configPath}`, `--date=${date}`, `--output-dir=${f.output}`
+  ], { cwd: f.dir, encoding: 'utf8', env: { ...process.env, TMPDIR: root, NODE_OPTIONS: `--require=${preload}` } });
+  passed(result);
+  assert.ok(!fs.readdirSync(root).some((name) => name.startsWith('.executive-register-')));
+  assert.ok(!fs.readdirSync(f.dir).some((name) => name.startsWith('.executive-register-')));
 });
 
 test('standalone XLSX reader hashes the same bytes via file and stdin', (context) => {
@@ -703,7 +761,7 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
   f.config.register = xlsx;
   passed(f.run(['--skip-pre-escalation', '--skip-ledger'], wrapper));
   assert.match(f.read('PACKET'), /Register-recorded: HOLD/);
-  assert.match(f.read('PACKET'), /synthetic\.xlsx/);
+  assert.ok(f.read('PACKET').includes(String.raw`synthetic\.xlsx`));
 });
 
 test('sprint plan file is read and focus line appears in NEXT_ACTIONS', (context) => {
@@ -769,7 +827,7 @@ fs.readFileSync = function(target, ...args) {
   });
   passed(result);
   assert.equal(JSON.parse(fs.readFileSync(f.configPath)).outputDir, other);
-  assert.ok(fs.existsSync(path.join(f.output, `EXECUTIVE_PACKET_${date}.md`)));
+  assert.ok(fs.existsSync(path.join(f.reportDir(), `EXECUTIVE_PACKET_${date}.md`)));
   assert.ok(!fs.existsSync(other));
 });
 
@@ -799,4 +857,76 @@ test('rejects duplicate normalized XLSX ID and status headers before writing', (
     assert.match(result.stderr, /Duplicate normalized worksheet headers/);
     assert.ok(!fs.existsSync(f.output));
   }
+});
+
+test('escapes register text in narrative status, follow-up, and provenance', (context) => {
+    const f = fixture(context);
+    const file = path.join(f.dir, '<!--register-->.json');
+    const register = JSON.parse(fs.readFileSync(path.join(f.dir, 'synthetic-register.json')));
+    register.sheets.Portfolio[0].Status = 'HOLD\n\n<!--hide-->';
+    register.sheets.Actions[0].Owner = '<!--owner-->';
+    register.sheets.Actions[0].Status = 'Open\n<!--status-->';
+    f.config.followups[0].register.pattern = 'acceptance criteria';
+    fs.writeFileSync(file, JSON.stringify(register));
+    f.config.register = file;
+    f.config.dispositions[0].patterns = [];
+    passed(f.run());
+    for (const report of [f.read(), f.read('PACKET')]) {
+      assert.doesNotMatch(report, /<!--(?:hide|owner|status|register)-->/);
+      assert.match(report, /&lt;/);
+    }
+});
+
+test('completed and done rows do not appear in active tables', (context) => {
+    const f = fixture(context);
+    const file = path.join(f.dir, 'synthetic-register.json');
+    const register = JSON.parse(fs.readFileSync(file));
+    register.sheets.Actions.push(
+      { 'Action ID': 'FINISHED-1', Status: 'Completed', Action: 'Finished action' },
+      { 'Action ID': 'FINISHED-2', Status: 'Done', Action: 'Done action' },
+      { 'Action ID': 'OPEN-1', Status: 'In Progress', Action: 'Open action' }
+    );
+    fs.writeFileSync(file, JSON.stringify(register));
+    passed(f.run());
+    assert.doesNotMatch(f.read(), /FINISHED-1|FINISHED-2/);
+    assert.match(f.read(), /OPEN-1/);
+});
+
+test('concurrent wrappers publish isolated complete report pairs and gate their own packet', async (context) => {
+  const f = fixture(context);
+  const configs = ['first', 'second'].map((label) => {
+    const config = structuredClone(f.config);
+    config.sources.review.label = `Synthetic ${label} snapshot`;
+    const file = path.join(f.dir, `${label}.json`);
+    fs.writeFileSync(file, JSON.stringify(config));
+    return file;
+  });
+  const launch = (config) => new Promise((resolve, reject) => {
+    const child = require('node:child_process').spawn(process.execPath, [
+      path.join(root, wrapper), `--config=${config}`, `--date=${date}`, `--output-dir=${f.output}`,
+      '--skip-pre-escalation', '--skip-ledger'
+    ], { cwd: f.dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (data) => { stdout += data; });
+    child.stderr.on('data', (data) => { stderr += data; });
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+  const results = await Promise.all(configs.map(launch));
+  const directories = results.map((result, index) => {
+    passed(result);
+    const dir = result.stdout.match(/^Generated report directory: (.+)$/m)?.[1];
+    assert.ok(dir);
+    assert.ok(result.stdout.includes(`packet: ${path.join(dir, `EXECUTIVE_PACKET_${date}.md`)}`));
+    const label = index ? 'second' : 'first';
+    for (const name of ['PACKET', 'TEMPLATE']) {
+      const report = fs.readFileSync(path.join(dir, `EXECUTIVE_${name}_${date}.md`), 'utf8');
+      assert.ok(report.includes(`Synthetic ${label} snapshot`));
+      assert.ok(!report.includes(`Synthetic ${index ? 'first' : 'second'} snapshot`));
+    }
+    return dir;
+  });
+  assert.notEqual(directories[0], directories[1]);
+  assert.equal(fs.readdirSync(f.output).filter((name) => name.startsWith('.executive-report-staging-')).length, 0);
 });

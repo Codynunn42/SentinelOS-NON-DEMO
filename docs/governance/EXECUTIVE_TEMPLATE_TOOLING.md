@@ -127,13 +127,20 @@ as a schema example, not as an operational record. Configuration version is `1`.
 - `outputDir`: required external directory unless `--output-dir` is provided.
   The override resolves relative to the working directory. Output is rejected
   inside registered worktrees or another Git repository, including symlinked
-  locations. Both reports live together, with a relative link between them.
+  locations. Each invocation publishes both reports together in a fresh,
+  uniquely named `EXECUTIVE_REPORT_<date>_<uuid>` subdirectory. The wrapper
+  gates the packet in its own published directory. Report pairs from distinct
+  runs are not overwritten or combined; retain the directory name to identify
+  a specific run.
 
 The generator validates both templates and the inputs before writing either
 report. New output directories use mode `0700`, and new report files use
 `0600` subject to the host filesystem. Existing output permissions are not
 changed. Choose a private directory, not a shared temporary folder in production.
-Do not point report filenames at existing sensitive files.
+The XLSX reader's intermediate JSON is stored in a private temporary directory
+under the validated external output ancestor and removed after parsing.
+An interrupted process may leave a staging or temporary directory that requires
+secure cleanup. Never treat a staging directory as a completed report.
 
 The external report provenance uses source labels, dates, file basenames, and
 SHA-256 hashes, not local attachment paths. **This is not a redaction tool**:

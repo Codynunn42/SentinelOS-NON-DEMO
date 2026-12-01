@@ -91,10 +91,15 @@ if (repositoryRoots.some((repository) => within(repository, outputDir))) {
 }
 let outputAncestor = outputDir;
 while (!fs.existsSync(outputAncestor)) outputAncestor = path.dirname(outputAncestor);
-const containingRepository = spawnSync('git', ['-C', outputAncestor, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' });
+const containingRepository = spawnSync('git', ['-c', 'safe.bareRepository=all', '-C', outputAncestor, 'rev-parse', '--absolute-git-dir'], {
+  encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }
+});
 if (containingRepository.error) fail(`Cannot establish Git boundary for report output: ${containingRepository.error.message}`);
 if (containingRepository.status === 0) {
   fail('Report output must not be inside another repository');
+}
+if (!containingRepository.stderr.includes('not a git repository')) {
+  fail('Cannot establish Git boundary for report output');
 }
 
 const sources = new Map();
@@ -190,15 +195,27 @@ if (registerOption !== undefined) {
       fail(`Cannot parse Operations Register JSON: ${error.message}`);
     }
   } else if (path.extname(registerPath).toLowerCase() === '.xlsx') {
-    const result = spawnSync('python3', [path.join(__dirname, 'read-executive-register.py'), '-'], {
-      input: bytes, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024
-    });
-    if (result.error || result.status !== 0) fail(`Cannot read workbook: ${result.error?.message || result.stderr}`);
+    const temporaryDir = fs.mkdtempSync(path.join(outputAncestor, '.executive-register-'));
+    let readerError;
     try {
-      register = JSON.parse(result.stdout);
+      const temporaryFile = path.join(temporaryDir, 'register.json');
+      const fd = fs.openSync(temporaryFile, 'wx', 0o600);
+      let result;
+      try {
+        result = spawnSync('python3', [path.join(__dirname, 'read-executive-register.py'), '-'], {
+          input: bytes, encoding: 'utf8', stdio: ['pipe', fd, 'pipe']
+        });
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (result.error || result.status !== 0) throw new Error(`Cannot read workbook: ${result.error?.message || result.stderr}`);
+      register = JSON.parse(fs.readFileSync(temporaryFile, 'utf8'));
     } catch (error) {
-      fail(`Invalid workbook reader response: ${error.message}`);
+      readerError = error;
+    } finally {
+      fs.rmSync(temporaryDir, { recursive: true, force: true });
     }
+    if (readerError) fail(`Workbook reader failed: ${readerError.message}`);
   } else {
     fail('Unsupported register format; use .json or .xlsx');
   }
@@ -316,7 +333,7 @@ const dispositions = dispositionRules.map((rule) => {
   const value = registerValue(rule, row);
   const differs = reported.values.some((item) => item.toLowerCase() !== value.toLowerCase());
   const status = !value ? 'UNVERIFIED - register status missing'
-    : differs || reported.values.length > 1 ? 'CONFLICT - register/narrative disagree' : `Register-recorded: ${value}`;
+    : differs || reported.values.length > 1 ? 'CONFLICT - register/narrative disagree' : `Register-recorded: ${plainMarkdown(value)}`;
   return `- ${rule.id}: ${status}; row ${rowAge(row)}; narrative: ${reported.status}; evidence: ${reported.evidence}.`;
 });
 
@@ -380,7 +397,7 @@ const followups = (config.followups || []).map((entry) => {
   if (!assertionMatches(entry)) return `- UNVERIFIED - follow-up assertion requires refresh (${sourceReference(entry.source)}).`;
   return `- ${entry.text} Source: ${sourceReference(entry.source)}. ${
     !hasSheet(entry.register.sheet) ? `Register cross-check: ${missingSheetMessage(entry.register.sheet)} This is not a register assignment or verified completion.`
-      : matches.length ? `Register cross-check: ${matches.map((row) => `${row['Action ID'] || row['Work Item ID'] || 'row'}: ${row.Status || 'status missing'}, owner ${row.Owner || row['Accountable Owner'] || 'unassigned'}`).join('; ')}.`
+      : matches.length ? `Register cross-check: ${matches.map((row) => `${plainMarkdown(row['Action ID'] || row['Work Item ID'] || 'row')}: ${plainMarkdown(row.Status || 'status missing')}, owner ${plainMarkdown(row.Owner || row['Accountable Owner'] || 'unassigned')}`).join('; ')}.`
       : 'Register cross-check: no matching row; this is not a register assignment or verified completion.'}`;
 });
 if (config.verdict) {
@@ -391,7 +408,7 @@ if (config.verdict) {
 }
 const verdict = config.verdict ? narrative(config.verdict) : null;
 const provenance = register
-  ? `Operations Register snapshot: ${register.source.fileName}; file modified ${register.source.modifiedAt}; SHA-256 ${register.source.sha256}.`
+  ? `Operations Register snapshot: ${plainMarkdown(register.source.fileName)}; file modified ${register.source.modifiedAt}; SHA-256 ${register.source.sha256}.`
   : 'UNVERIFIED - no Operations Register configured; narrative assertions do not establish current controlling dispositions.';
 const inputStatus = [...sources].map(([id, record]) => `- ${id}: ${sourceReference(id)}; ${record.present ? 'present (file presence only)' : 'MISSING'}`).join('\n');
 const evidenceIndex = [...sources].map(([id, record]) =>
@@ -492,16 +509,15 @@ const full = render('apps/executive-desk/cadence/EXECUTIVE_TEMPLATE_MASTER.md', 
   ['{{EXECUTIVE_SUMMARY}}', summary], ['{{NEXT_ACTIONS}}', nextActions]
 ]));
 const reports = [[`EXECUTIVE_PACKET_${date}.md`, compact], [`EXECUTIVE_TEMPLATE_${date}.md`, full]];
-for (const [name] of reports) {
-  const file = path.join(outputDir, name);
-  const existing = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink > 1)) {
-    fail(`Refusing non-regular report destination: ${file}`);
-  }
-}
 fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
-for (const [name, content] of reports) {
-  const file = path.join(outputDir, name);
-  fs.writeFileSync(file, content, { mode: 0o600 });
-  console.log(`Generated report: ${file}`);
+const stagingDir = fs.mkdtempSync(path.join(outputDir, '.executive-report-staging-'));
+const reportDir = path.join(outputDir, `EXECUTIVE_REPORT_${date}_${crypto.randomUUID()}`);
+try {
+  for (const [name, content] of reports) {
+    fs.writeFileSync(path.join(stagingDir, name), content, { mode: 0o600, flag: 'wx' });
+  }
+  fs.renameSync(stagingDir, reportDir);
+} finally {
+  fs.rmSync(stagingDir, { recursive: true, force: true });
 }
+console.log(`Generated report directory: ${reportDir}`);

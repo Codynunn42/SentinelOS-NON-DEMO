@@ -30,14 +30,24 @@ const outputDir = path.resolve(getArg('output-dir') ? process.cwd() : path.dirna
 const date = getArg('date') ?? new Date().toISOString().slice(0, 10);
 
 function run(script, scriptArgs) {
-  const result = spawnSync(process.execPath, [path.join(root, script), ...scriptArgs], { stdio: 'inherit' });
+  const result = spawnSync(process.execPath, [path.join(root, script), ...scriptArgs], { encoding: 'utf8' });
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
   if (result.error || result.status !== 0) fail(`Step failed: ${script}${result.error ? `: ${result.error.message}` : ''}`);
+  return result.stdout;
 }
 
-run('scripts/orchestrate-executive-template.js', args.filter((arg) =>
+const generated = run('scripts/orchestrate-executive-template.js', args.filter((arg) =>
   ['--config=', '--register=', '--sprint-plan='].some((prefix) => arg.startsWith(prefix)))
   .concat(`--date=${date}`, `--output-dir=${outputDir}`));
+const match = generated.match(/^Generated report directory: (.+)$/m);
+if (!match) fail('Generator did not identify its report directory');
+const reportDir = match[1];
+if (path.dirname(reportDir) !== fs.realpathSync(outputDir) ||
+    !new RegExp(`^EXECUTIVE_REPORT_${date}_[0-9a-f-]{36}$`).test(path.basename(reportDir))) {
+  fail('Generator returned an invalid report directory');
+}
 run('scripts/enforce-executive-packet-gate.js', [
-  `--date=${date}`, `--file=${path.join(outputDir, `EXECUTIVE_PACKET_${date}.md`)}`
+  `--date=${date}`, `--file=${path.join(reportDir, `EXECUTIVE_PACKET_${date}.md`)}`
 ]);
 console.log('Governance reporting flow PASSED; no escalation or evidence-ledger writes performed');
