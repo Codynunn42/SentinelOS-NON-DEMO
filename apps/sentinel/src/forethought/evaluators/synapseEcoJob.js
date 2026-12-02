@@ -6,7 +6,7 @@ const { SynapseEcoEvaluator } = require('./synapseEcoEvaluator');
 const { authorizeAdvisoryDock } = require('../../integrations/docking/advisoryPolicy');
 const { artifactDigest, timestamp } = require('../../archiveIntelligence/artifactPolicy');
 const { runDiscoveryAdvisoryJob } = require('../discoveryLens/advisoryBridge');
-const { snapshot } = require('../advisoryJob');
+const { gateCandidates, snapshot } = require('../advisoryJob');
 
 const EVALUATOR_SHA256 = createHash('sha256').update(readFileSync(require.resolve('./synapseEcoEvaluator'))).digest('hex');
 const MANIFEST = snapshot({ udpVersion: '1.0', systemId: 'SYNAPSEECO-RESEARCH', adapterId: 'SYNAPSEECO-THERMAL',
@@ -72,8 +72,11 @@ function runSynapseEcoJob(request, deps) {
     if (!reviewable(first)) return blocked(request.id, 'EVIDENCE_REVIEW_REQUIRED');
     const selected = first.evidenceTable.find((e) => e.id === request.evidenceId && e.slot === 'CURRENT_AUTHORITY');
     if (!selected) return blocked(request.id, 'CURRENT_AUTHORITY_REQUIRED');
-    const artifact = boundDeps.store.readVersion(selected.id, selected.version);
-    const policy = boundDeps.resolvePolicy(selected.id);
+    const readSelected = (clock = boundDeps.clock) => gateCandidates(
+      { request, candidates: [{ id: selected.id, version: selected.version }] }, { ...boundDeps, clock }
+    ).evidence[0];
+    const { artifact } = readSelected();
+    const policy = pins.get(`policy:${selected.id}`);
     const digest = artifactDigest(artifact);
     if (policy?.digest !== digest || artifact.id !== selected.id || artifact.version !== selected.version ||
         Buffer.byteLength(artifact.content, 'utf8') > 32768) return blocked(request.id, 'EVIDENCE_CHANGED_OR_OVERSIZED');
@@ -89,13 +92,14 @@ function runSynapseEcoJob(request, deps) {
     if (!reviewable(second)) return blocked(request.id, 'STATE_CHANGED_BEFORE_RELEASE');
     const finalAdmission = authorize();
     if (!finalAdmission.allowed) return blocked(request.id, 'STATE_CHANGED_BEFORE_RELEASE');
-    const nowArtifact = boundDeps.store.readVersion(selected.id, selected.version);
-    const nowPolicy = boundDeps.resolvePolicy(selected.id);
+    const { artifact: nowArtifact, evaluation: finalEvidence } = readSelected(() => finalAdmission.receipt.evaluatedAt);
+    const nowPolicy = pins.get(`policy:${selected.id}`);
     const posture = (packet) => JSON.stringify({ review: packet.discoveryReview,
       evidence: packet.evidenceTable?.map((e) => ({ id: e.id, version: e.version, slot: e.slot, lifecycle: e.lifecycle, provenance: e.provenance })) });
     if (admission.receipt.grantId !== finalAdmission.receipt.grantId ||
       admission.receipt.manifestSha256 !== finalAdmission.receipt.manifestSha256 ||
-      posture(first) !== posture(second) || artifactDigest(nowArtifact) !== digest || nowPolicy?.digest !== digest) return blocked(request.id, 'STATE_CHANGED_BEFORE_RELEASE');
+      posture(first) !== posture(second) || finalEvidence.slot !== 'CURRENT_AUTHORITY' ||
+      artifactDigest(nowArtifact) !== digest || nowPolicy?.digest !== digest) return blocked(request.id, 'STATE_CHANGED_BEFORE_RELEASE');
     return snapshot({ requestId: request.id, status: 'REVIEW_REQUIRED', domainStatus: evaluation.status,
       executionAllowed: false, humanReviewRequired: true,
       signOff: { status: 'PENDING_HUMAN_REVIEW', grantsExecution: false },

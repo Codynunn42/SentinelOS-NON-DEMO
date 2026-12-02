@@ -28,6 +28,34 @@ describe('SynapseEco research evaluator', function () {
     assert.throws(() => { r.status = 'changed'; }, TypeError);
     assert.equal(JSON.stringify({ config, payload }), before);
   });
+  it('does not freeze caller-owned nested configuration, including invalid values', function () {
+    const { config } = domainInput();
+    config.extra = { nested: { value: 1 } };
+    config.thermalCapacity_kWh_per_C = { invalid: { value: 2 } };
+    config.tempLimits.extra = { value: 3 };
+    const evaluator = new SynapseEcoEvaluator(config);
+    assert(Object.isFrozen(evaluator.config.extra.nested));
+    assert(Object.isFrozen(evaluator.config.thermalCapacity_kWh_per_C.invalid));
+    assert(Object.isFrozen(evaluator.config.tempLimits.extra));
+    config.extra.nested.value = 4;
+    config.thermalCapacity_kWh_per_C.invalid.value = 5;
+    config.tempLimits.extra.value = 6;
+    assert.equal(evaluator.config.extra.nested.value, 1);
+    assert.equal(evaluator.config.thermalCapacity_kWh_per_C.invalid.value, 2);
+    assert.equal(evaluator.config.tempLimits.extra.value, 3);
+  });
+  it('rejects malformed temperature limits while accepting omitted and partial limits', function () {
+    for (const tempLimits of [null, [], 'invalid', 0, false]) {
+      const { config, payload } = domainInput();
+      const evaluator = new SynapseEcoEvaluator({ ...config, tempLimits });
+      assert(evaluator.configErrors.some((error) => error.includes("'tempLimits'")));
+      assert.equal(evaluator.evaluate(payload, { asOf: NOW }).status, 'INSUFFICIENT_EVIDENCE');
+    }
+    for (const tempLimits of [undefined, {}, { minC: 20 }]) {
+      const { config } = domainInput();
+      assert.deepEqual(new SynapseEcoEvaluator({ ...config, tempLimits }).configErrors, []);
+    }
+  });
   it('rejects all displaced horizons, including a one-hour offset', function () {
     for (const offset of [-3600000, 3600000, 1e10]) assert.equal(run((p) => {
       p.forecast.intervals.forEach((s) => { s.intervalStart = new Date(Date.parse(s.intervalStart) + offset).toISOString(); });
@@ -106,6 +134,35 @@ describe('SynapseEco through Discovery Lens and C4', function () {
       (f) => f.policies['facility-evidence'].tenant = 'beta', (f) => f.policies['facility-evidence'].readBlocked = true]) {
       const f = jobFixture(); change(f); const r = runSynapseEcoJob(f.request, f.deps);
       assert.equal(r.status, 'BLOCKED'); assert.equal(r.evaluation, undefined);
+    }
+  });
+  it('rechecks source access before each additional content read', function () {
+    for (const point of ['first-reload', 'final-grant']) {
+      for (const revoke of ['policy', 'principal']) {
+        const f = jobFixture(); let loads = 0, grants = 0, revoked = false;
+        const authenticate = f.deps.authenticate;
+        f.deps.authenticate = (caller) => {
+          const principal = authenticate(caller);
+          return revoked && revoke === 'principal' ? { ...principal, subject: 'other' } : principal;
+        };
+        const change = () => {
+          revoked = true;
+          if (revoke === 'policy') f.policies['facility-evidence'].readBlocked = true;
+        };
+        f.deps.loadLensSnapshot = () => {
+          if (++loads === 3 && point === 'first-reload') change();
+          return { context: f.context, records: f.records };
+        };
+        f.deps.resolveDockingGrant = () => {
+          if (++grants === 2 && point === 'final-grant') change();
+          return f.grant;
+        };
+        const r = runSynapseEcoJob(f.request, f.deps);
+        assert.equal(r.status, 'BLOCKED');
+        assert.equal(r.code, 'STATE_CHANGED_BEFORE_RELEASE');
+        assert.equal(f.readCount(), point === 'first-reload' ? 2 : 5);
+        assert.equal(r.evaluation, undefined); assert.equal(r.citations, undefined);
+      }
     }
   });
   it('drops domain output if the docking grant changes before release', function () {
@@ -198,5 +255,28 @@ describe('SynapseEco through Discovery Lens and C4', function () {
     const r = runSynapseEcoJob(f.request, f.deps);
     assert.equal(r.status, 'BLOCKED'); assert.equal(r.code, 'STATE_CHANGED_BEFORE_RELEASE');
     assert.equal(r.evaluation, undefined);
+  });
+  it('rechecks evidence expiry at the final docking decision time', function () {
+    for (const [releaseTime, expected] of [['2026-11-20T00:00:00Z', 'REVIEW_REQUIRED'],
+      ['2026-11-20T00:00:00.001Z', 'BLOCKED']]) {
+      const f = jobFixture(); let grants = 0, currentTime = NOW;
+      f.docs[0].lifecycle.validUntil = '2026-11-20T00:00:00Z';
+      const digest = artifactDigest(f.docs[0]);
+      f.policies['facility-evidence'].digest = digest;
+      f.policies['facility-evidence'].authorityBinding.digest = digest;
+      f.deps.clock = () => currentTime;
+      f.deps.resolveDockingGrant = () => {
+        if (++grants === 2) currentTime = releaseTime;
+        return f.grant;
+      };
+      const r = runSynapseEcoJob(f.request, f.deps);
+      assert.equal(r.status, expected);
+      if (expected === 'BLOCKED') {
+        assert.equal(r.code, 'STATE_CHANGED_BEFORE_RELEASE');
+        assert.equal(r.evaluation, undefined); assert.equal(r.citations, undefined);
+      } else {
+        assert.equal(r.localPolicyDecision.evaluatedAt, releaseTime);
+      }
+    }
   });
 });

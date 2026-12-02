@@ -3,7 +3,7 @@
 class SynapseEcoEvaluator {
   constructor(userConfig = {}) {
     this.configErrors = [];
-    this.config = this._deepFreeze(this._initializeAndValidateConfig(userConfig));
+    this.config = this._deepFreeze(structuredClone(this._initializeAndValidateConfig(userConfig)));
   }
 
   evaluate(payload, options = {}) {
@@ -263,6 +263,11 @@ class SynapseEcoEvaluator {
 
     if (userConfig.facilityId !== undefined && (typeof userConfig.facilityId !== "string" || !userConfig.facilityId.trim())) {
       this.configErrors.push("Configuration error: 'facilityId' must be a non-empty string.");
+    }
+
+    if (userConfig.tempLimits !== undefined &&
+      (!userConfig.tempLimits || typeof userConfig.tempLimits !== "object" || Array.isArray(userConfig.tempLimits))) {
+      this.configErrors.push("Configuration error: 'tempLimits' must be a JSON object.");
     }
 
     const merged = {
