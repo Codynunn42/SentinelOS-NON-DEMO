@@ -11,13 +11,27 @@
       "gbpReference": "GBP-2026-07",
       "mobTemplateRequired": true,
       "mobLastRunStatus": "failed",
-      "updatedAt": "2026-09-25T01:36:00.753Z",
+      "updatedAt": "2026-12-02T22:52:40.174Z",
       "updatedBy": "user@example.com",
-      "mobLastRunAt": "2026-09-25T01:36:00.753Z"
+      "mobLastRunAt": "2026-12-02T22:52:40.174Z"
     }
   },
   "mobRuns": {
     "user@example.com": [
+      {
+        "id": "afc064d8-4c0c-469d-88a1-679d63219a20",
+        "principalId": "user@example.com",
+        "status": "failed",
+        "timestamp": "2026-12-02T22:52:40.174Z",
+        "executor": "user@example.com"
+      },
+      {
+        "id": "58a9967c-67ec-45d3-bf16-30bb9dbeec9c",
+        "principalId": "user@example.com",
+        "status": "completed",
+        "timestamp": "2026-12-02T22:52:40.170Z",
+        "executor": "user@example.com"
+      },
       {
         "id": "029930d4-632d-4b85-a32e-c48a4ced1433",
         "principalId": "user@example.com",
