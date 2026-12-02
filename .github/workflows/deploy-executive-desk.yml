@@ -71,6 +71,22 @@ jobs:
           docker push ${{ secrets.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
           docker push ${{ secrets.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:latest
 
+      - name: Set governed connector secret
+        env:
+          SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY: ${{ secrets.SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY }}
+        uses: azure/CLI@v2
+        with:
+          inlineScript: |
+            if [ -z "${SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY:-}" ]; then
+              echo "::error::SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY is empty or not configured for this deployment context."
+              exit 1
+            fi
+            az extension add --name containerapp --upgrade
+            az containerapp secret set \
+              --name ${{ secrets.EXECUTIVE_DESK_CONTAINER_APP_NAME }} \
+              --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
+              --secrets "sentinel-executive-desk-connector-key=${SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY}"
+
       - name: Deploy Executive Desk revision to Azure Container Apps
         uses: azure/CLI@v2
         with:
@@ -125,7 +141,20 @@ jobs:
             governed_env = {
                 "API_HOST": {"value": "0.0.0.0"},
                 "API_PORT": {"value": "3000"},
+                "AUTH_ENABLED": {"value": "true"},
+                "EXECUTIVE_DESK_API_AUTH_REQUIRED": {"value": "true"},
+                "EXECUTIVE_DESK_REQUIRE_HTTPS": {"value": "true"},
                 "EXECUTIVE_DESK_TRUST_PROXY_HOPS": {"value": "1"},
+                "ENTRA_SCOPE_ENFORCEMENT": {"value": "true"},
+                "ENTRA_ALLOW_USER_IMPERSONATION_FALLBACK": {"value": "false"},
+                "RECEIPT_LEDGER_BACKEND": {"value": "postgres"},
+                "SENTINEL_AI_BASE_URL": {"value": "https://ca-nc-dev-sentinel.calmhill-388e1d39.eastus2.azurecontainerapps.io"},
+                "SENTINEL_AI_HEALTH_PATH": {"value": "/health"},
+                "SENTINEL_AI_SCAN_PATH": {"value": "/v1/command"},
+                "SENTINEL_AI_SCAN_MODE": {"value": "governed_command"},
+                "SENTINEL_AI_ALLOWED_HOSTS": {"value": "ca-nc-dev-sentinel.calmhill-388e1d39.eastus2.azurecontainerapps.io"},
+                "SENTINEL_AI_API_KEY": {"secretRef": "sentinel-executive-desk-connector-key"},
+                "SENTINEL_AI_API_KEY_HEADER": {"value": "x-api-key"},
             }
             env_by_name = {
                 item.get("name"): item
@@ -315,12 +344,56 @@ jobs:
                 raise SystemExit("Executive Desk container command is not set to the Executive Desk server")
 
             env_by_name = {
-                item.get("name"): item.get("value")
+                item.get("name"): item
                 for item in container.get("env", [])
                 if item.get("name")
             }
-            if env_by_name.get("EXECUTIVE_DESK_TRUST_PROXY_HOPS") != "1":
+            if env_by_name.get("EXECUTIVE_DESK_TRUST_PROXY_HOPS", {}).get("value") != "1":
                 raise SystemExit("EXECUTIVE_DESK_TRUST_PROXY_HOPS is not pinned to 1")
+
+            expected_values = {
+                "SENTINEL_AI_BASE_URL": "https://ca-nc-dev-sentinel.calmhill-388e1d39.eastus2.azurecontainerapps.io",
+                "SENTINEL_AI_HEALTH_PATH": "/health",
+                "SENTINEL_AI_SCAN_PATH": "/v1/command",
+                "SENTINEL_AI_SCAN_MODE": "governed_command",
+                "SENTINEL_AI_ALLOWED_HOSTS": "ca-nc-dev-sentinel.calmhill-388e1d39.eastus2.azurecontainerapps.io",
+                "SENTINEL_AI_API_KEY_HEADER": "x-api-key",
+            }
+            for name, expected_value in expected_values.items():
+                if env_by_name.get(name, {}).get("value") != expected_value:
+                    raise SystemExit(f"{name} is not bound to the approved governed connector value")
+
+            connector_key = env_by_name.get("SENTINEL_AI_API_KEY", {})
+            if connector_key.get("secretRef") != "sentinel-executive-desk-connector-key":
+                raise SystemExit("SENTINEL_AI_API_KEY is not bound to the dedicated connector secret")
+            if connector_key.get("value"):
+                raise SystemExit("SENTINEL_AI_API_KEY must not contain a plaintext value")
+
+            required_security_values = {
+                "AUTH_ENABLED": "true",
+                "EXECUTIVE_DESK_API_AUTH_REQUIRED": "true",
+                "EXECUTIVE_DESK_REQUIRE_HTTPS": "true",
+                "EXECUTIVE_DESK_TRUST_PROXY_HOPS": "1",
+                "ENTRA_SCOPE_ENFORCEMENT": "true",
+                "ENTRA_ALLOW_USER_IMPERSONATION_FALLBACK": "false",
+                "RECEIPT_LEDGER_BACKEND": "postgres",
+            }
+            for name, expected_value in required_security_values.items():
+                if env_by_name.get(name, {}).get("value") != expected_value:
+                    raise SystemExit(f"{name} is not bound to the approved controlled deployment value")
+
+            auth_token = env_by_name.get("AUTH_BEARER_TOKEN", {})
+            if not auth_token.get("secretRef") or auth_token.get("value"):
+                raise SystemExit("AUTH_BEARER_TOKEN must be an existing secret reference with no plaintext value")
+
+            database_url = env_by_name.get("DATABASE_URL", {})
+            if not database_url.get("secretRef") or database_url.get("value"):
+                raise SystemExit("DATABASE_URL must be an existing secret reference with no plaintext value")
+
+            allowed_origins = env_by_name.get("EXECUTIVE_DESK_ALLOWED_ORIGINS", {})
+            allowed_origin_value = str(allowed_origins.get("value") or "").strip()
+            if not allowed_origin_value or "*" in allowed_origin_value.split(","):
+                raise SystemExit("EXECUTIVE_DESK_ALLOWED_ORIGINS must contain an explicit non-wildcard allowlist")
 
             scale = template.get("scale") or {}
             if scale.get("minReplicas") != 1 or scale.get("maxReplicas") != 1:

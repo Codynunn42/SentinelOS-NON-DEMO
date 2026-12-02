@@ -130,6 +130,13 @@ Local restart and docking evidence (2026-08-19):
 - [x] Evaluated the bounded Clarity manifest through the signed SentinelOS `docking.evaluate` path as `TIER_0`, low risk, read-only, and `DOCKABLE`.
 - [ ] Confirm the authoritative Clarity source and access contract before enabling a connector or treating Clarity as a runtime source of truth.
 - [ ] Repeat the connector evidence against the approved hosted Sentinel AI endpoint with production authentication and durable receipts.
+- Repository implementation progress (2026-11-23):
+  - [x] Added a dedicated connector service identity with only `repo:workflow:diagnose` and `receipt:read`.
+  - [x] Added an explicit `governed_command` scan mode for one fixed diagnosis command.
+  - [x] Enforced HTTPS origin, exact host allowlist, fixed `/v1/command`, `x-api-key`, no redirects, bounded `runId`, and caller-overrides blocked for tenant/command/repository.
+  - [x] Added remote response, execution mode, and receipt validation plus a durable local connector receipt.
+  - [x] Added focused route and dispatch tests; the remote connector remains disabled by default.
+  - [ ] Provision the dedicated secret and expiry, deploy the exact runtime, and execute the hosted receipt-backed canary under approved Front Door/WAF controls.
 
 ### Clarity Docking Validation Script
 

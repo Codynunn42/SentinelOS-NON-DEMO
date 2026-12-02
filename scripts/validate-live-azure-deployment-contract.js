@@ -25,7 +25,8 @@ function validateAzureDeploymentContract({
   expectedImage,
   expectedRevisionSuffix,
   requiredTrafficWeight = 100,
-  expectedPort = '3000'
+  expectedPort = '3000',
+  expectedConnectorExpiry = ''
 }) {
   const issues = [];
 
@@ -87,6 +88,29 @@ function validateAzureDeploymentContract({
     issues.push(`Exact revision PORT mismatch: expected ${expectedPort}, got ${portValue}.`);
   }
 
+  if (expectedConnectorExpiry) {
+    const env = targetContainer.env ?? [];
+    const connectorKey = env.find(
+      (entry) => entry?.name === 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY'
+    );
+    const connectorExpiry = env.find(
+      (entry) => entry?.name === 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT'
+    );
+
+    if (connectorKey?.secretRef !== 'sentinel-executive-desk-connector-key') {
+      issues.push('Exact revision connector key is not bound to sentinel-executive-desk-connector-key.');
+    }
+    if (connectorKey?.value) {
+      issues.push('Exact revision connector key contains a plaintext value.');
+    }
+    if (connectorExpiry?.value !== expectedConnectorExpiry) {
+      issues.push(`Exact revision connector expiry mismatch: expected ${expectedConnectorExpiry}.`);
+    }
+    if (connectorExpiry?.secretRef) {
+      issues.push('Exact revision connector expiry must be a non-secret value for auditable rotation.');
+    }
+  }
+
   const requiredProbeTypes = ['Startup', 'Readiness', 'Liveness'];
   const probes = targetContainer.probes ?? [];
   const seenTypes = getHealthProbeTypes(probes);
@@ -143,7 +167,8 @@ if (require.main === module) {
     expectedImage: process.env.EXPECTED_IMAGE || '',
     expectedRevisionSuffix: process.env.EXPECTED_REVISION_SUFFIX || '',
     expectedPort: process.env.EXPECTED_PORT || '3000',
-    requiredTrafficWeight: Number(process.env.REQUIRED_TRAFFIC_WEIGHT || 100)
+    requiredTrafficWeight: Number(process.env.REQUIRED_TRAFFIC_WEIGHT || 100),
+    expectedConnectorExpiry: process.env.EXPECTED_CONNECTOR_EXPIRY || ''
   };
 
   const result = validateAzureDeploymentContract(payload);

@@ -11,6 +11,7 @@ import express, {
     Router,
 } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,7 @@ import {
     validateCloseoutUpdate,
 } from './closeout-state';
 import { handleCommand, ProxyCommandRequest } from '../proxy/command-handler';
+import { getReceiptLedger } from '../services/receipt-ledger';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,10 +39,6 @@ const sovereignDemoDir = path.join(
     'cisa-doe-sovereign-demo',
 );
 
-const SENTINEL_AI_REMOTE_HEALTH_PATH = String(process.env.SENTINEL_AI_HEALTH_PATH || '/health').trim();
-const SENTINEL_AI_REMOTE_SCAN_PATH = String(process.env.SENTINEL_AI_SCAN_PATH || '/scan').trim();
-const SENTINEL_AI_REMOTE_SIGNIN_PATH = String(process.env.SENTINEL_AI_SIGNIN_PATH || '/auth/signin').trim();
-
 type SentinelAiConnectionConfig = {
     baseUrl: string;
     healthPath: string;
@@ -50,6 +48,8 @@ type SentinelAiConnectionConfig = {
     apiKey: string;
     apiKeyHeader: string;
     timeoutMs: number;
+    allowedHosts: string[];
+    scanMode: string;
 };
 
 type SignInResponse = {
@@ -105,6 +105,17 @@ type SentinelAiScanResponse = {
     focusAreas: string[];
     hardeningPaths: string[];
     recommendedCourse: string[];
+    governedExecution?: {
+        mode: 'hosted_governed_diagnosis';
+        status: 'executed';
+        command: 'repo.control.workflow.diagnose';
+        endpoint: string;
+        requestId: string;
+        idempotencyKey: string;
+        remoteReceiptId: string;
+        localReceiptId: string;
+        diagnosis: Record<string, unknown>;
+    };
 };
 
 // Type extensions for request context
@@ -322,16 +333,22 @@ function getSentinelAiConnectionConfig(): SentinelAiConnectionConfig {
     const apiKey = String(process.env.SENTINEL_AI_API_KEY || '').trim();
     const apiKeyHeader = String(process.env.SENTINEL_AI_API_KEY_HEADER || 'x-api-key').trim() || 'x-api-key';
     const timeoutMs = Number.parseInt(String(process.env.SENTINEL_AI_TIMEOUT_MS || '5000'), 10);
+    const allowedHosts = String(process.env.SENTINEL_AI_ALLOWED_HOSTS || '')
+        .split(',')
+        .map((host) => host.trim().toLowerCase())
+        .filter(Boolean);
 
     return {
         baseUrl,
-        healthPath: SENTINEL_AI_REMOTE_HEALTH_PATH,
-        scanPath: SENTINEL_AI_REMOTE_SCAN_PATH,
-        signInPath: SENTINEL_AI_REMOTE_SIGNIN_PATH,
+        healthPath: String(process.env.SENTINEL_AI_HEALTH_PATH || '/health').trim(),
+        scanPath: String(process.env.SENTINEL_AI_SCAN_PATH || '/scan').trim(),
+        signInPath: String(process.env.SENTINEL_AI_SIGNIN_PATH || '/auth/signin').trim(),
         bearerToken,
         apiKey,
         apiKeyHeader,
         timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 5000,
+        allowedHosts,
+        scanMode: String(process.env.SENTINEL_AI_SCAN_MODE || 'local_synthesis').trim().toLowerCase(),
     };
 }
 
@@ -353,6 +370,14 @@ function joinRemoteUrl(baseUrl: string, endpointPath: string): string {
     const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     const normalizedPath = endpointPath.startsWith('/') ? endpointPath.slice(1) : endpointPath;
     return new URL(normalizedPath, normalizedBase).toString();
+}
+
+function connectorError(
+    message: string,
+    statusCode: number,
+    code: string,
+): Error {
+    return Object.assign(new Error(message), { statusCode, code });
 }
 
 function normalizePrincipalId(value: unknown): string {
@@ -610,6 +635,7 @@ async function probeRemoteSentinelAi(): Promise<SentinelAiRemoteProbe> {
         const response = await fetch(healthUrl, {
             method: 'GET',
             headers: buildRemoteAuthHeaders(config),
+            redirect: 'error',
             signal: controller.signal,
         });
 
@@ -641,6 +667,323 @@ async function probeRemoteSentinelAi(): Promise<SentinelAiRemoteProbe> {
     } finally {
         clearTimeout(timeout);
     }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requireGovernedSentinelCommandUrl(
+    config: SentinelAiConnectionConfig,
+): URL {
+    if (!config.baseUrl) {
+        throw connectorError(
+            'SENTINEL_AI_BASE_URL is not configured',
+            503,
+            'SENTINEL_AI_NOT_CONFIGURED',
+        );
+    }
+
+    let baseUrl: URL;
+    try {
+        baseUrl = new URL(config.baseUrl);
+    } catch {
+        throw connectorError(
+            'SENTINEL_AI_BASE_URL must be a valid absolute URL',
+            503,
+            'SENTINEL_AI_INVALID_BASE_URL',
+        );
+    }
+
+    if (
+        baseUrl.protocol !== 'https:'
+        || baseUrl.username
+        || baseUrl.password
+        || baseUrl.port
+        || baseUrl.search
+        || baseUrl.hash
+        || baseUrl.pathname !== '/'
+    ) {
+        throw connectorError(
+            'SENTINEL_AI_BASE_URL must be an HTTPS origin without credentials, query, fragment, or path',
+            503,
+            'SENTINEL_AI_INVALID_BASE_URL',
+        );
+    }
+
+    if (
+        config.allowedHosts.length === 0
+        || !config.allowedHosts.includes(baseUrl.hostname.toLowerCase())
+    ) {
+        throw connectorError(
+            'SENTINEL_AI_BASE_URL host is not in SENTINEL_AI_ALLOWED_HOSTS',
+            503,
+            'SENTINEL_AI_HOST_NOT_ALLOWED',
+        );
+    }
+
+    if (config.scanPath !== '/v1/command') {
+        throw connectorError(
+            'SENTINEL_AI_SCAN_PATH must be /v1/command for governed command mode',
+            503,
+            'SENTINEL_AI_INVALID_COMMAND_PATH',
+        );
+    }
+
+    if (!config.apiKey) {
+        throw connectorError(
+            'SENTINEL_AI_API_KEY is required for governed command mode',
+            503,
+            'SENTINEL_AI_API_KEY_NOT_CONFIGURED',
+        );
+    }
+
+    if (config.apiKeyHeader.toLowerCase() !== 'x-api-key') {
+        throw connectorError(
+            'SENTINEL_AI_API_KEY_HEADER must be x-api-key for governed command mode',
+            503,
+            'SENTINEL_AI_INVALID_API_KEY_HEADER',
+        );
+    }
+
+    return new URL('/v1/command', baseUrl);
+}
+
+async function fetchRemoteJson(
+    url: URL,
+    init: RequestInit,
+    timeoutMs: number,
+): Promise<{ response: globalThis.Response; payload: Record<string, unknown> }> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        const response = await fetch(url, {
+            ...init,
+            redirect: 'error',
+            signal: controller.signal,
+        });
+        const text = await response.text();
+        let payload: unknown = text ? null : {};
+
+        if (text) {
+            try {
+                payload = JSON.parse(text);
+            } catch {
+                throw connectorError(
+                    'Sentinel AI returned a non-JSON response',
+                    502,
+                    'SENTINEL_AI_INVALID_RESPONSE',
+                );
+            }
+        }
+
+        if (!isRecord(payload)) {
+            throw connectorError(
+                'Sentinel AI returned an invalid response object',
+                502,
+                'SENTINEL_AI_INVALID_RESPONSE',
+            );
+        }
+
+        return { response, payload };
+    } catch (error) {
+        if (error instanceof Error && 'statusCode' in error) {
+            throw error;
+        }
+
+        throw connectorError(
+            error instanceof Error ? error.message : 'Unable to reach Sentinel AI',
+            502,
+            'SENTINEL_AI_UNREACHABLE',
+        );
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+async function executeGovernedSentinelDiagnosis(
+    principalId: string,
+    runId: string,
+    requestId: string,
+): Promise<NonNullable<SentinelAiScanResponse['governedExecution']>> {
+    const config = getSentinelAiConnectionConfig();
+    const commandUrl = requireGovernedSentinelCommandUrl(config);
+    const normalizedRunId = runId.trim();
+
+    if (
+        !normalizedRunId
+        || normalizedRunId.length > 160
+        || !/^[A-Za-z0-9._:/-]+$/.test(normalizedRunId)
+    ) {
+        throw connectorError(
+            'runId is required and must contain 1-160 safe identifier characters',
+            400,
+            'INVALID_SENTINEL_RUN_ID',
+        );
+    }
+
+    const idempotencyKey = createHash('sha256')
+        .update(`${principalId}\n${normalizedRunId}\nrepo.control.workflow.diagnose`)
+        .digest('hex');
+    const { response, payload } = await fetchRemoteJson(
+        commandUrl,
+        {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                'x-request-id': requestId,
+                [config.apiKeyHeader]: config.apiKey,
+            },
+            body: JSON.stringify({
+                tenant: 'nunncloud',
+                command: 'repo.control.workflow.diagnose',
+                commandId: idempotencyKey,
+                payload: {
+                    principalId,
+                    repository: 'Codynunn42/SentinelOS-NON-DEMO',
+                    workflowName: 'Sentinel Actions Diagnostic',
+                    runId: normalizedRunId,
+                },
+                metadata: {
+                    actor: principalId,
+                    source: 'executive-desk',
+                    requestId,
+                    purpose: 'bounded-read-only-hosted-connector-verification',
+                    idempotencyKey,
+                },
+            }),
+        },
+        config.timeoutMs,
+    );
+
+    if (!response.ok) {
+        throw connectorError(
+            `Sentinel AI governed diagnosis was rejected with HTTP ${response.status}`,
+            502,
+            'SENTINEL_AI_COMMAND_REJECTED',
+        );
+    }
+
+    const result = isRecord(payload.result) ? payload.result : null;
+    const receipt = isRecord(payload.receipt) ? payload.receipt : null;
+    const remoteReceiptId = receipt
+        && typeof receipt.receiptId === 'string'
+        && receipt.receiptId.length <= 200
+        && /^[A-Za-z0-9._:-]+$/.test(receipt.receiptId)
+        ? receipt.receiptId
+        : '';
+    const diagnosis = result && isRecord(result.diagnosis)
+        ? result.diagnosis
+        : null;
+
+    if (
+        payload.status !== 'executed'
+        || payload.command !== 'repo.control.workflow.diagnose'
+        || !result
+        || result.executionMode !== 'read_only_diagnosis'
+        || result.bypassPrevented !== true
+        || !remoteReceiptId
+        || !diagnosis
+    ) {
+        throw connectorError(
+            'Sentinel AI returned an incomplete or non-read-only command result',
+            502,
+            'SENTINEL_AI_INCOMPLETE_RESULT',
+        );
+    }
+
+    const receiptUrl = new URL(
+        `/v1/receipts/${encodeURIComponent(remoteReceiptId)}?tenant=nunncloud`,
+        commandUrl.origin,
+    );
+    const receiptLookup = await fetchRemoteJson(
+        receiptUrl,
+        {
+            method: 'GET',
+            headers: {
+                'x-request-id': requestId,
+                [config.apiKeyHeader]: config.apiKey,
+            },
+        },
+        config.timeoutMs,
+    );
+
+    if (!receiptLookup.response.ok) {
+        throw connectorError(
+            `Sentinel AI receipt lookup failed with HTTP ${receiptLookup.response.status}`,
+            502,
+            'SENTINEL_AI_RECEIPT_UNAVAILABLE',
+        );
+    }
+
+    const verifiedReceipt = isRecord(receiptLookup.payload.receipt)
+        ? receiptLookup.payload.receipt
+        : null;
+    if (
+        receiptLookup.payload.status !== 'ok'
+        || receiptLookup.payload.receiptId !== remoteReceiptId
+        || !verifiedReceipt
+        || verifiedReceipt.receiptId !== remoteReceiptId
+        || verifiedReceipt.command !== 'repo.control.workflow.diagnose'
+        || verifiedReceipt.tenantId !== 'nunncloud'
+        || verifiedReceipt.verified !== true
+    ) {
+        throw connectorError(
+            'Sentinel AI receipt does not match the governed diagnosis',
+            502,
+            'SENTINEL_AI_RECEIPT_MISMATCH',
+        );
+    }
+
+    const ledger = await getReceiptLedger();
+    const localReceipt = await ledger.record({
+        command: 'repo.control.workflow.diagnose.hosted',
+        tenant: 'nunncloud',
+        executor: principalId,
+        timestamp: new Date().toISOString(),
+        status: 'executed',
+        payload: {
+            connectorMode: 'hosted_governed_diagnosis',
+            repository: 'Codynunn42/SentinelOS-NON-DEMO',
+            runId: normalizedRunId,
+            requestId,
+            idempotencyKey,
+            remoteEndpoint: commandUrl.origin,
+            remoteReceiptId,
+        },
+        authorityCheckResult: {
+            allowed: true,
+            command: 'repo.control.workflow.diagnose',
+            principalId,
+            scope: 'Infrastructure.Manage',
+        },
+        riskGateOutcome: {
+            decision: 'pass',
+            mode: 'read_only_diagnosis',
+            bypassPrevented: true,
+        },
+        reasons: [
+            'exact hosted command allowlist',
+            'remote receipt verified',
+            'idempotent bounded diagnosis',
+        ],
+        principalContext: {
+            id: principalId,
+        },
+    });
+
+    return {
+        mode: 'hosted_governed_diagnosis',
+        status: 'executed',
+        command: 'repo.control.workflow.diagnose',
+        endpoint: commandUrl.origin,
+        requestId,
+        idempotencyKey,
+        remoteReceiptId,
+        localReceiptId: localReceipt.id,
+        diagnosis,
+    };
 }
 
 async function buildSentinelAiScanResponse(focusHint: string = ''): Promise<SentinelAiScanResponse> {
@@ -940,11 +1283,15 @@ function errorMiddleware(
         err instanceof Error && 'statusCode' in err
             ? (err as Record<string, unknown>).statusCode
             : 500;
+    const code =
+        err instanceof Error && 'code' in err
+            ? (err as Record<string, unknown>).code
+            : 'INTERNAL_ERROR';
 
     res.status(statusCode as number || 500).json({
         error: 'Internal Server Error',
         details: message,
-        code: 'INTERNAL_ERROR',
+        code,
     });
 }
 
@@ -1623,7 +1970,23 @@ export function mountApiRoutes(app: Express): void {
         async (req: Request, res: Response, next: NextFunction) => {
             try {
                 const focusHint = typeof req.body?.focus === 'string' ? req.body.focus : '';
+                const connectorConfig = getSentinelAiConnectionConfig();
+                const governedMode = connectorConfig.scanMode === 'governed_command';
+                if (governedMode) {
+                    requireGovernedSentinelCommandUrl(connectorConfig);
+                }
+
                 const data = await buildSentinelAiScanResponse(focusHint);
+
+                if (governedMode) {
+                    const runId = typeof req.body?.runId === 'string' ? req.body.runId : '';
+                    data.governedExecution = await executeGovernedSentinelDiagnosis(
+                        String(req.principalId || ''),
+                        runId,
+                        String(req.requestId || ''),
+                    );
+                }
+
                 res.json({ data });
             } catch (err) {
                 next(err);

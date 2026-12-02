@@ -69,6 +69,7 @@ jobs:
         env:
           SENTINEL_API_KEY: ${{ secrets.SENTINEL_API_KEY }}
           SENTINEL_HMAC_SECRET: ${{ secrets.SENTINEL_API_HMAC }}
+          SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY: ${{ secrets.SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY }}
         uses: azure/CLI@v2
         with:
           inlineScript: |
@@ -80,12 +81,17 @@ jobs:
               echo "::error::SENTINEL_HMAC_SECRET is empty or not configured for this deployment context."
               exit 1
             fi
+            if [ -z "${SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY:-}" ]; then
+              echo "::error::SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY is empty or not configured for this deployment context."
+              exit 1
+            fi
             az extension add --name containerapp --upgrade
             az containerapp secret set \
               --name ${{ secrets.CONTAINER_APP_NAME }} \
               --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} \
               --secrets "sentinel-hmac-secret=${SENTINEL_HMAC_SECRET}" \
-              "sentinel-api-key=${SENTINEL_API_KEY}"
+              "sentinel-api-key=${SENTINEL_API_KEY}" \
+              "sentinel-executive-desk-connector-key=${SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY}"
 
       - name: Patch exact-suffix revision template
         shell: bash
@@ -127,6 +133,8 @@ jobs:
           env_map['SENTINEL_API_KEY_ACTOR'] = {'name': 'SENTINEL_API_KEY_ACTOR', 'value': 'sentinel.repo-reader@nunncloud.local'}
           env_map['SENTINEL_API_KEY_ROLE'] = {'name': 'SENTINEL_API_KEY_ROLE', 'value': 'viewer'}
           env_map['SENTINEL_API_KEY_SCOPES'] = {'name': 'SENTINEL_API_KEY_SCOPES', 'value': 'repo:read,audit:read,receipt:read,approval:read'}
+          env_map['SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY'] = {'name': 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY', 'secretRef': 'sentinel-executive-desk-connector-key'}
+          env_map['SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT'] = {'name': 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT', 'value': '2026-12-01T23:59:59.000Z'}
           sentinel['env'] = list(env_map.values())
 
           required_probe_map = {
@@ -211,6 +219,7 @@ jobs:
                  EXPECTED_IMAGE="$EXPECTED_IMAGE" \
                  EXPECTED_PORT="$EXPECTED_PORT" \
                  REQUIRED_TRAFFIC_WEIGHT="$REQUIRED_TRAFFIC_WEIGHT" \
+                 EXPECTED_CONNECTOR_EXPIRY="2026-12-01T23:59:59.000Z" \
                  AZURE_DEPLOYMENT_CONTRACT_EXACT_REVISION_PATH=/tmp/sentinel-exact-revision.json \
                  node scripts/validate-live-azure-deployment-contract.js /tmp/sentinel-app.json /tmp/sentinel-revisions.json; then
                 echo "Exact revision settled successfully on attempt ${attempt}."
@@ -256,6 +265,7 @@ jobs:
           EXPECTED_IMAGE="$EXPECTED_IMAGE" \
           EXPECTED_PORT="$EXPECTED_PORT" \
           REQUIRED_TRAFFIC_WEIGHT="$REQUIRED_TRAFFIC_WEIGHT" \
+          EXPECTED_CONNECTOR_EXPIRY="2026-12-01T23:59:59.000Z" \
           AZURE_DEPLOYMENT_CONTRACT_EXACT_REVISION_PATH=/tmp/sentinel-exact-revision.json \
           node scripts/validate-live-azure-deployment-contract.js /tmp/sentinel-app.json /tmp/sentinel-revisions.json
 

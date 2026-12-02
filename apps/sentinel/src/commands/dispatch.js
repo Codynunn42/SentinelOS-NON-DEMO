@@ -489,10 +489,22 @@ async function executeHandler({ envelope, context, governance, startTime, handle
         dataClassification: envelope.payload && envelope.payload.dataClassification ? envelope.payload.dataClassification : 'internal'
       });
     }
+    const receipt = context
+      && envelope.command === 'repo.control.workflow.diagnose'
+      && typeof context.buildReceipt === 'function'
+      && result.success !== false
+      ? context.buildReceipt(
+        envelope.command,
+        envelope.payload || {},
+        result,
+        envelope.tenant
+      )
+      : null;
     const enrichedResult = {
       ...result,
       data: {
         ...(result && result.data && typeof result.data === 'object' ? result.data : {}),
+        ...(receipt ? { receipt } : {}),
         trustScore: trust.trustScore,
         reasons: trust.reasons,
         evidence

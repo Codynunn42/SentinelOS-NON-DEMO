@@ -37,7 +37,7 @@ const commandScopes = {
   'system.reframe.product': 'platform:admin',
   'repo.read': 'repo:read',
   'repo.update.structure': 'platform:admin',
-  'repo.control.workflow.diagnose': 'platform:admin',
+  'repo.control.workflow.diagnose': 'repo:workflow:diagnose',
   'repo.control.workflow.retry': 'platform:admin',
   'system.validate.integrity': 'platform:admin',
   'dealFlow.run.demo': 'platform:admin',

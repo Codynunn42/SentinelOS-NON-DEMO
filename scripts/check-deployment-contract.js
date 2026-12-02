@@ -3,6 +3,7 @@ const path = require('node:path');
 
 const repoRoot = process.cwd();
 const workflowPath = path.join(repoRoot, '.github/workflows/deploy.yml');
+const executiveDeskWorkflowPath = path.join(repoRoot, '.github/workflows/deploy-executive-desk.yml');
 const ciWorkflowPath = path.join(repoRoot, '.github/workflows/ci.yml');
 const healthFixPath = path.join(repoRoot, 'azure/container-app-healthfix.yaml');
 const packagePath = path.join(repoRoot, 'package.json');
@@ -22,12 +23,28 @@ const checks = [
       'if [[ "$UNAUTH_STATUS" != "401" && "$UNAUTH_STATUS" != "403" ]]; then',
       'echo "Testing authenticated protected route"',
       'if [[ "$AUTH_STATUS" != "200" ]]; then',
-      'x-api-key: ${{ secrets.SENTINEL_API_KEY }}'
+      'x-api-key: ${{ secrets.SENTINEL_API_KEY }}',
+      'SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY: ${{ secrets.SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY }}',
+      "secretRef': 'sentinel-executive-desk-connector-key",
+      'EXPECTED_CONNECTOR_EXPIRY="2026-12-01T23:59:59.000Z"'
     ],
     forbidden: [
       'az containerapp ingress update'
     ],
     message: 'Deploy workflow must validate the exact SHA, coordinate ingress with the revision patch, and verify the live security boundary by rejecting unauthenticated access and accepting authenticated access.'
+  },
+  {
+    file: executiveDeskWorkflowPath,
+    required: [
+      'SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY: ${{ secrets.SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY }}',
+      '"SENTINEL_AI_SCAN_MODE": {"value": "governed_command"}',
+      '"SENTINEL_AI_API_KEY": {"secretRef": "sentinel-executive-desk-connector-key"}',
+      'AUTH_BEARER_TOKEN must be an existing secret reference',
+      'DATABASE_URL must be an existing secret reference',
+      'SENTINEL_AI_API_KEY must not contain a plaintext value'
+    ],
+    forbidden: [],
+    message: 'Executive Desk deployment must fail closed on governed connector, auth, durable receipt, and secret-reference bindings.'
   },
   {
     file: ciWorkflowPath,

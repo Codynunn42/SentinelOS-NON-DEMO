@@ -85,6 +85,59 @@ test('accepts a valid Azure Container Apps deployment contract', () => {
   assert.deepEqual(result.issues, []);
 });
 
+test('accepts exact connector secret reference and approved expiry', () => {
+  const exactRevision = structuredClone(validRevisions[0]);
+  exactRevision.properties.template.containers[0].env.push(
+    {
+      name: 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY',
+      secretRef: 'sentinel-executive-desk-connector-key'
+    },
+    {
+      name: 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT',
+      value: '2026-12-01T23:59:59.000Z'
+    }
+  );
+
+  const result = validateAzureDeploymentContract({
+    app: validApp,
+    revisions: validRevisions,
+    exactRevision,
+    expectedImage: 'example.azurecr.io/sentinel-api:sha-abc123',
+    expectedRevisionSuffix: 'sha-abc123',
+    expectedConnectorExpiry: '2026-12-01T23:59:59.000Z'
+  });
+
+  assert.equal(result.ok, true);
+});
+
+test('rejects a plaintext connector key or mismatched expiry', () => {
+  const exactRevision = structuredClone(validRevisions[0]);
+  exactRevision.properties.template.containers[0].env.push(
+    {
+      name: 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_API_KEY',
+      value: 'do-not-allow-plaintext'
+    },
+    {
+      name: 'SENTINEL_EXECUTIVE_DESK_CONNECTOR_EXPIRES_AT',
+      value: '2027-01-01T00:00:00.000Z'
+    }
+  );
+
+  const result = validateAzureDeploymentContract({
+    app: validApp,
+    revisions: validRevisions,
+    exactRevision,
+    expectedImage: 'example.azurecr.io/sentinel-api:sha-abc123',
+    expectedRevisionSuffix: 'sha-abc123',
+    expectedConnectorExpiry: '2026-12-01T23:59:59.000Z'
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.includes('not bound')));
+  assert.ok(result.issues.some((issue) => issue.includes('plaintext')));
+  assert.ok(result.issues.some((issue) => issue.includes('expiry mismatch')));
+});
+
 test('accepts a revision whose image is nested under the template container', () => {
   const result = validateAzureDeploymentContract({
     app: validApp,
