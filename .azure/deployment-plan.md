@@ -1,6 +1,6 @@
 # Azure Deployment Plan — Item 4 Connector Activation
 
-> **Status:** Approved  
+> **Status:** Approved — Validation Blocked  
 > Generated: 2026-11-24T10:50:56-07:00
 
 ## 1. Project Overview
@@ -29,7 +29,7 @@ generic command access, retry capability, or `platform:admin` grant.
 | Connector expiry | `2026-12-01T23:59:59.000Z` |
 | Approved canary run | `45000654154` |
 | Existing target | `ca-nc-dev-sentinel` in `rg-nc-dev-sentinel` |
-| Executive Desk target | existing Container App selected by deployment secret |
+| Executive Desk target | HOLD — dedicated target and GitHub Actions secret reference remain unverified |
 
 ## 3. Components Detected
 
@@ -138,8 +138,8 @@ through the workflow identity before mutation.
 
 ### Phase 3: Validation
 
-- [ ] Azure authentication and RBAC verified.
-- [ ] Exact source commit and worktree state verified.
+- [x] Azure authentication and user RBAC verified.
+- [x] Exact source commit and worktree state verified.
 - [ ] Dedicated GitHub Actions secret is present without being read/displayed.
 - [ ] Durable Executive Desk receipt backend is verified.
 - [ ] Front Door/WAF evidence or approved controlled-ingress exception is
@@ -150,9 +150,9 @@ All validation checks pass:
 
 - [ ] 1. Core AZCLI validation: CLI availability, authenticated account,
       selected subscription, and workflow-deployment identity access.
-- [ ] 2. Docker build validation for the exact activation candidate.
+- [x] 2. Docker build validation for the exact activation candidate.
 - [ ] 3. Azure policy/RBAC validation for secret and Container App updates.
-- [ ] 4. Deployment workflow YAML and executable contract validation.
+- [x] 4. Deployment workflow YAML and executable contract validation.
 - [ ] 5. Dedicated secret presence and exact secret-reference binding validation.
 - [ ] 6. Durable receipt backend, auth, HTTPS, scope, and allowed-origin
       validation.
@@ -179,12 +179,13 @@ All validation checks pass:
 | Deployment gate | `npm run check:deployment-gate` | ✅ 13 pass | 2026-11-24 |
 | Workflow YAML | system Ruby YAML parse | ✅ Pass | 2026-11-24 |
 | Container build | `docker build --tag sentinel-activation:test .` | ✅ Pass; image digest `7111eb724b4bc98148bcf708bd2fa33d23b2f29c5a18460939d4fd6c8a8db82b` | 2026-11-24 |
-| Worktree source state | `git status --short` | ✅ reviewed; uncommitted activation candidate | 2026-11-24 |
-| Azure RBAC | pending Azure validation | not run | pending |
+| Worktree source state | commit `aab74da` on `agents/can-we-program-a-faceplate-to-your-specification` | ✅ activation-only candidate pushed | 2026-11-24 |
+| Azure user RBAC | `az role assignment list --all --include-groups` | ✅ Owner at subscription scope | 2026-11-24 |
 | Exact secret bindings | pending controlled workflow validation | not run | pending |
 | Hosted canary | pending separate approval | not run | pending |
-| Azure RBAC live query | `Azure-MCP role_assignment_list` | ❌ Blocked: Azure CLI/credential unavailable to MCP | 2026-11-24 |
-| Deployment source | `git status --short` | ❌ Blocked: activation candidate is uncommitted and unpushed | 2026-11-24 |
+| Sentinel target | `az containerapp list/show` | ✅ `ca-nc-dev-sentinel` Healthy/Provisioned/100% | 2026-11-24 |
+| Current Sentinel revision | `az containerapp revision show` | ⚠️ live revision is `openai-read-20261125-2`; deployment must replace it with exact-SHA revision | 2026-11-24 |
+| Executive Desk target | `az containerapp list --resource-group rg-nc-dev-sentinel` | ❌ no Executive Desk Container App found | 2026-11-24 |
 | Dedicated workflow secret | GitHub secret inventory unavailable in session | ❌ Not independently verified | 2026-11-24 |
 
 **Validated by:** pending `azure-validate`
@@ -214,28 +215,40 @@ All validation checks pass:
 Current phase: planning and approval. No secret, Azure resource, workflow run,
 deployment, or canary has been changed or executed.
 
+The user explicitly withheld provisioning, secret modification, workflow
+dispatch, deployment, and spending authorization. The proposed
+`ca-executive-desk-dev` name remains preparation-only and no resource was
+created.
+
 ## Validation stop
 
 `azure-validate` did not pass. The code/build/workflow preparation is valid,
 but deployment validation is blocked because:
 
-1. Azure MCP cannot inspect the workflow/resource-group RBAC.
-2. The approved activation candidate is still uncommitted and unpushed.
+1. The GitHub workflow service-principal RBAC remains unverified.
+2. The Executive Desk Container App target does not yet exist in the selected
+   resource group.
 3. The dedicated GitHub Actions secret is not independently verified.
 4. Durable Executive Desk PostgreSQL binding and current Front Door/WAF
    evidence have not been captured for this exact activation.
+5. The Executive Desk target itself and
+   `EXECUTIVE_DESK_CONTAINER_APP_NAME` remain unverified by the user.
+6. No new Container App provisioning or additional spending is authorized.
 
 The plan must remain non-validated. Do not invoke deployment until these live
 gates pass.
 
 ## Role Assignment Verification
 
-- Status: Static review complete; live issues remain.
+- Status: Static review complete; live user role verified, workflow role not
+  verified.
 - Infrastructure changed: none.
 - Managed identity/RBAC relationships changed: none.
 - Existing GitHub deployment identity must update the two Container Apps, set
   app secrets, and push/pull exact ACR images.
 - Existing application dependencies must retain PostgreSQL data access through
   the established secret/connection path.
-- Live assignments were not visible through the available Azure credential, so
-  this check cannot be considered passed.
+- Live signed-in identity is verified as subscription Owner.
+- The GitHub workflow service-principal identity remains unverified because
+  the workflow credentials and exact Container App target are not available in
+  the current session.
