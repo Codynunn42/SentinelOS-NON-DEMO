@@ -25,6 +25,14 @@ PR #74 is a stacked research continuation, not a replacement for #73's review.
 Its domain findings and remediation require their own source identity and
 verification. Publication and branch consolidation do not advance any gate.
 
+The November 12 PR #74 correction consolidates #73 without rewriting history.
+See `../synapseeco-state-pinning-2026-11-12/README.md` and its source manifest
+for the combined candidate, **150 repository passes, 3 pending tests**, **37
+C4/bridge cases**, and **25 SynapseEco tests**. Review the first-authorized-read
+digest/snapshot/principal/policy pins and the separation between the fixed
+simulation anchor and live expiry/revocation checks. These are engineering
+regressions and AI-assisted verification, not independent human acceptance.
+
 ## November 21 review-thread remediation
 
 Local remediation source `4b2b986a88278a9fa56adf447a80365051727178` incorporates
