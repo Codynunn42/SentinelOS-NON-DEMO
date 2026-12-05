@@ -55,6 +55,9 @@ jobs:
       - name: Validate build
         run: pnpm run build:validate
 
+      - name: Verify deployment gate
+        run: pnpm run check:deployment-gate
+
       - name: Verify deployment readiness
         run: pnpm run check:deployment-readiness
 
