@@ -49,8 +49,14 @@ jobs:
       - name: Run test suite
         run: pnpm test
 
-      - name: Verify deployment gate
-        run: pnpm run check:deployment-gate
+      - name: Lint source
+        run: pnpm run lint
+
+      - name: Validate build
+        run: pnpm run build:validate
+
+      - name: Verify deployment readiness
+        run: pnpm run check:deployment-readiness
 
       - name: Run TypeScript checks
         run: pnpm run check:executive-desk:types
